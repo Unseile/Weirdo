@@ -1,7 +1,7 @@
-import Game from '../models/Game.js';
-import Skill from '../models/Skill.js';
-import Weirdo from '../models/Weirdo.js';
-import WeirdoSkill from '../models/WeirdoSkill.js';
+import Game from '../models/game.js';
+import Skill from '../models/skill.js';
+import Weirdo from '../models/weirdo.js';
+import WeirdoSkill from '../models/weirdoskill.js';
 import { BASE_WEIRDOS } from '../seed/baseWeirdos.js';
 
 export async function startGame(playerId) {
