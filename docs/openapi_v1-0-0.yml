@@ -1,0 +1,1019 @@
+# EXPLICATIONS (commentaires YAML, ignorés par Swagger)
+
+# Structure du fichier : 'info' = titre et description générale de l'API ; 'paths' =
+# toutes les routes, avec pour chacune ce qu'on envoie et ce qu'on reçoit ; 'components' =
+# les éléments utilisés par plusieurs routes, écrits une seule fois.
+
+# 'security' (juste en dessous de 'tags') : par défaut, toutes les routes demandent un
+# JWT. Une route publique écrit 'security': [] (liste vide) pour annuler cette règle, voir
+# /auth/register.
+openapi: 3.0.3
+# La description est en Markdown et s'affiche en haut de la page Swagger.
+
+# Le temps réel (WebSocket) est documenté ici, dans le texte, parce qu'OpenAPI ne décrit
+# que les requêtes HTTP. Il est donc bien dans la doc, mais sous forme de texte et de
+# tableau, pas de 'paths'.
+
+# Le tableau liste les messages que le SERVEUR envoie par WebSocket (ce ne sont pas des
+# requêtes). type = nom du message, lu par l'app pour savoir quoi afficher ; envoyé à =
+# quel joueur le reçoit ; déclenché par = quelle requête REST provoque l'envoi ; payload =
+# les données contenues dans le message.
+info:
+  title: Weirdos API
+  version: 1.0.0
+  description: "API REST du jeu **Weirdos**. Chaque joueur a une partie en cours avec ses weirdos.\nIl propose des accouplements entre un de ses weirdos et celui d'un autre joueur ;\nl'enfant obtenu rejoint sa partie. La partie se termine quand un weirdo parfait naît\n(toutes ses compétences au niveau maximum).\n\n## Authentification\nLes routes protégées attendent le header `Authorization: Bearer <JWT>`, obtenu via\n`POST /auth/login`. Le token contient l'ID du joueur et son rôle (`player` ou `admin`).\n\n## Déroulement d'un accouplement\n1. Le créateur fait `POST /rooms` → room `waiting`, l'invité reçoit `room:invitation`.\n2. L'invité fait `PATCH /rooms/{id}` avec `active` → le créateur reçoit `room:accepted`.\n   (ou `declined` → l'autre participant reçoit `room:declined`, fin.)\n3. Dès `room:accepted`, l'app du créateur appelle automatiquement `POST /weirdos`\n   avec `{ \"roomId\" }` → l'enfant est créé dans la partie du créateur, room `finished`.\n\nUn joueur ne peut être que dans une seule room `waiting` ou `active` à la fois.\nUn weirdo est **verrouillé** tant qu'il est parent dans une room `waiting` ou `active`.\n\n## Temps réel (WebSocket)\nConnexion : `wss://<host>/ws?token=<JWT>` (connexion refusée si le token est invalide).\n\nLe client n'envoie rien par WebSocket : toutes les actions passent par l'API REST.\nLe serveur envoie des messages JSON `{ \"type\": \"...\", \"payload\": { ... } }` :\n\n| type              | envoyé à                 | déclenché par                         | payload |\n|-------------------|--------------------------|---------------------------------------|---------|\n| `room:invitation` | invité                   | `POST /rooms`                         | `Room`  |\n| `room:accepted`   | créateur                 | `PATCH /rooms/{id}` → `active`        | `Room`  |\n| `room:declined`   | l'autre participant      | `PATCH /rooms/{id}` → `declined`      | `Room`  |\n"
+servers:
+  - url: http://localhost:3000
+    description: Développement
+tags:
+  # Les tags servent uniquement à grouper les routes dans la page Swagger : toutes les
+  # routes avec 'tags': ['Weirdos'] s'affichent dans la section Weirdos. Aucun effet sur
+  # l'API.
+  - name: Auth
+  - name: Players
+  - name: Games
+    description: Parties personnelles (une seule partie en cours par joueur)
+  - name: Rooms
+    description: Demandes d'accouplement entre deux joueurs
+  - name: Weirdos
+  - name: Skills
+security:
+  - bearerAuth: []
+# Chaque clé est une route. Sous la route : la méthode HTTP (get, post, patch, put,
+# delete). Sous la méthode : 'parameters' (infos dans l'URL), 'requestBody' (le JSON
+# envoyé) et 'responses' (une entrée par code HTTP possible).
+
+# Les réponses ne dépendent pas que des paramètres : aussi du body (422 si un champ
+# manque), du token (401 sans token, 403 si pas le droit) et de la base de données (404 si
+# l'ID n'existe pas, 409 si conflit).
+paths:
+  /auth/register:
+    # 'security': [] = cette route ne demande pas de JWT. Normal : quelqu'un qui crée son
+    # compte n'a pas encore de token.
+    post:
+      tags:
+        - Auth
+      summary: Créer un compte joueur
+      description: "Hache le mot de passe et crée le joueur (rôle `player`). Crée aussi sa première\npartie `in_game` et ses 4 weirdos de départ (génération 1, design au hasard,\nniveaux de compétences de départ : à définir).\n"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '201':
+          description: Joueur créé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Player'
+        '409':
+          description: Pseudo déjà pris
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Se connecter et obtenir un JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '200':
+          description: Connexion réussie
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    example: eyJhbGciOiJIUzI1NiIs...
+        '401':
+          description: Pseudo ou mot de passe incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /players:
+    get:
+      tags:
+        - Players
+      summary: Lister les joueurs avec leurs statistiques (admin)
+      description: "Agrégation MongoDB sur la collection players, avec un `$lookup` vers games (nombre de parties) et un `$lookup` vers weirdos (nombre de weirdos).\n"
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Liste paginée des joueurs
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlayerWithStats'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /games:
+    post:
+      tags:
+        - Games
+      summary: Démarrer une nouvelle partie
+      description: "Possible seulement si la partie précédente est `finished`. Crée la partie `in_game` et ses 4 weirdos de départ (mêmes règles qu'à l'inscription).\n"
+      responses:
+        '201':
+          description: Partie créée, avec ses weirdos
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameWithWeirdos'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Le joueur a déjà une partie `in_game`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      tags:
+        - Games
+      summary: Lister mes parties
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              - in_game
+              - finished
+      responses:
+        '200':
+          description: Liste paginée de mes parties
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Game'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /games/{id}:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags:
+        - Games
+      summary: Lire une de mes parties, avec ses weirdos
+      responses:
+        '200':
+          description: La partie et ses weirdos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameWithWeirdos'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /games/{id}/candidates:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags:
+        - Games
+      summary: Proposer jusqu'à 10 partenaires possibles, au hasard
+      description: "Weirdos d'autres joueurs, tirés au hasard avec l'étape d'agrégation `$sample`.\nSeuls sont proposés les weirdos :\n- dont le propriétaire a une partie `in_game` ;\n- qui ne sont pas verrouillés ;\n- dont le propriétaire n'est pas déjà dans une room `waiting` ou `active`.\n"
+      responses:
+        '200':
+          description: 0 à 10 weirdos
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 10
+                items:
+                  $ref: '#/components/schemas/Weirdo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: La partie est `finished`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /rooms:
+    post:
+      tags:
+        - Rooms
+      summary: Proposer un accouplement à un autre joueur
+      description: "Crée une room `waiting`. Le serveur enregistre `creator` = moi,\n`guest` = propriétaire de `otherWeirdoId`, et\n`weirdoParents` = `[ownWeirdoId, otherWeirdoId]`, toujours dans cet ordre.\n\n**Temps réel :** l'invité reçoit `room:invitation`.\n"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomCreate'
+      responses:
+        '201':
+          description: Room créée
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: "`ownWeirdoId` ne m'appartient pas"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Un des deux joueurs est déjà dans une room `waiting`/`active`, ou un des deux weirdos est verrouillé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: "Champ manquant ou ID mal formé ; weirdo inexistant ; `otherWeirdoId` m'appartient ;\nmon weirdo n'est pas dans ma partie en cours ; l'autre joueur n'a pas de partie `in_game`.\n"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+    get:
+      tags:
+        - Rooms
+      summary: Lister mes rooms (créées ou reçues)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              - waiting
+              - active
+              - finished
+              - declined
+        - name: role
+          in: query
+          description: "`creator` = rooms que j'ai créées, `guest` = rooms où je suis invité"
+          schema:
+            type: string
+            enum:
+              - creator
+              - guest
+      responses:
+        '200':
+          description: Liste paginée de mes rooms
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /rooms/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      tags:
+        - Rooms
+      summary: Lire une room (participants uniquement)
+      responses:
+        '200':
+          description: La room
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+        - Rooms
+      summary: Accepter, refuser ou annuler une demande
+      description: "- `active` : accepter. Invité uniquement.\n- `declined` : refuser (invité) ou annuler (créateur).\n\nLa room doit être `waiting`.\n\n**Temps réel :** `active` → le créateur reçoit `room:accepted` ;\n`declined` → l'autre participant reçoit `room:declined`.\n"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomUpdate'
+      responses:
+        '200':
+          description: Room mise à jour
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Pas participant, ou le créateur essaie de passer la room en `active`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: La room n'est plus `waiting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /weirdos:
+    # Pas de 'parameters' : l'URL est toujours exactement /weirdos. Les données sont dans
+    # 'requestBody', qui ne contient que roomId : tout le reste de l'enfant est calculé par le
+    # serveur.
+    post:
+      tags:
+        - Weirdos
+      summary: Récupérer l'enfant d'une room acceptée (créateur uniquement)
+      description: "Appelé automatiquement par l'app dès qu'elle reçoit `room:accepted`.\nLe serveur crée l'enfant à partir des deux weirdos de `weirdoParents` :\n- `playerId` et `gameId` : le créateur et sa partie `in_game` ;\n- `parents` : les deux weirdos ; `generation` : la plus grande des parents + 1 ;\n- `name` : `\"Enfant de <parent 1> et <parent 2>\"`, modifiable ensuite avec `PATCH /weirdos/{id}` ;\n- compétences : pour chaque compétence, moyenne des niveaux des deux parents,\n  arrondie à l'entier supérieur, sans dépasser `maxLevel` ;\n- `hair`, `skin`, `top`, `bottom` : le style vient d'un des deux parents (au hasard),\n  et la couleur aussi, par un tirage séparé (le style peut venir du parent 1\n  et la couleur du parent 2) ;\n- `accessory` : style et couleur tirés au hasard ;\n- `isPerfect` : `true` si toutes les compétences sont au niveau maximum.\n\nEnsuite, la room passe en `finished` (`weirdoChild` et `finishedAt` remplis).\nSi l'enfant est parfait, la partie du créateur passe en `finished` et la réponse\ncontient `gameFinished: true` (l'app affiche le message de fin).\n"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WeirdoCreate'
+      responses:
+        '201':
+          description: Enfant créé
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeirdoCreated'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Je ne suis pas le créateur de la room
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: La room n'est pas `active` (pas encore acceptée, refusée, ou enfant déjà récupéré)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    # 'parameters' avec 'in': 'query' = paramètres après le '?' dans l'URL. Exemple : GET
+    # /weirdos?page=2&generation=3
+    get:
+      tags:
+        - Weirdos
+      summary: Lister mes weirdos (paginé, filtrable)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: gameId
+          in: query
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+        - name: generation
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: isPerfect
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Liste paginée de mes weirdos
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Weirdo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  # 'parameters' placé au niveau de la route (et pas de la méthode) = valable pour get,
+  # patch et delete. 'in': 'path' = l'ID fait partie du chemin, ex.
+  # /weirdos/665f1c2e8b3a4d0012ab34cd
+  /weirdos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/WeirdoId'
+    get:
+      tags:
+        - Weirdos
+      summary: Lire un weirdo (tout joueur connecté)
+      responses:
+        '200':
+          description: Le weirdo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Weirdo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+        - Weirdos
+      summary: Renommer un weirdo (propriétaire uniquement)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WeirdoUpdate'
+      responses:
+        '200':
+          description: Weirdo renommé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Weirdo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags:
+        - Weirdos
+      summary: Supprimer un weirdo (propriétaire uniquement)
+      responses:
+        '204':
+          description: Weirdo supprimé
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Le weirdo est verrouillé dans une room `waiting` ou `active`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /skills:
+    get:
+      tags:
+        - Skills
+      summary: Lister les compétences
+      security: []
+      responses:
+        '200':
+          description: Liste des compétences
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Skill'
+    post:
+      tags:
+        - Skills
+      summary: Créer une compétence (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Skill'
+      responses:
+        '201':
+          description: Compétence créée
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Skill'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Une compétence porte déjà ce nom
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /skills/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SkillId'
+    get:
+      tags:
+        - Skills
+      summary: Lire une compétence
+      security: []
+      responses:
+        '200':
+          description: La compétence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Skill'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+        - Skills
+      summary: Remplacer une compétence (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Skill'
+      responses:
+        '200':
+          description: Compétence remplacée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Skill'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Une autre compétence porte déjà ce nom
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags:
+        - Skills
+      summary: Supprimer une compétence (admin)
+      responses:
+        '204':
+          description: Compétence supprimée
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Des weirdos ont encore cette compétence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+# '$ref': '#/components/...' = 'va chercher cet élément dans components'. Exemple :
+# '$ref': '#/components/responses/NotFound' renvoie à la réponse 404 définie une seule
+# fois plus bas.
+components:
+  securitySchemes:
+    # JWT (JSON Web Token) : chaîne de texte générée par le serveur à la connexion. Elle
+    # contient l'ID et le rôle du joueur, plus une signature calculée avec une clé secrète du
+    # serveur.
+
+    # 1) POST /auth/login avec pseudo + mot de passe → le serveur renvoie { token }. 2) L'app
+    # ajoute à chaque requête le header 'Authorization: Bearer <token>'. 3) Le serveur vérifie
+    # la signature et lit l'ID du joueur dedans (c'est comme ça que POST /rooms sait qui est
+    # le créateur).
+
+    # Si quelqu'un modifie le token (ex. remplacer 'player' par 'admin'), la signature ne
+    # correspond plus → 401.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    GameId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ObjectId'
+    RoomId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ObjectId'
+    WeirdoId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ObjectId'
+    SkillId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ObjectId'
+    Page:
+      name: page
+      in: query
+      description: Numéro de page (commence à 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      description: Nombre d'éléments par page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
+  headers:
+    Location:
+      description: URL de la ressource créée
+      schema:
+        type: string
+        example: /weirdos/665f1c2e8b3a4d0012ab34cd
+    XTotalCount:
+      description: Nombre total d'éléments (toutes pages confondues)
+      schema:
+        type: integer
+  responses:
+    Unauthorized:
+      description: Token JWT absent ou invalide
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Authentifié, mais pas le droit (pas propriétaire, pas participant, ou pas admin)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Aucune ressource avec cet ID
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: Données invalides (champ manquant, format incorrect, ID référencé inexistant)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+  schemas:
+    ObjectId:
+      type: string
+      pattern: ^[0-9a-f]{24}$
+      example: 665f1c2e8b3a4d0012ab34cd
+    Error:
+      type: object
+      properties:
+        message:
+          type: string
+    ValidationError:
+      type: object
+      properties:
+        message:
+          type: string
+          example: Validation failed
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            roomId: Path `roomId` is required.
+    # Un schema décrit la forme d'un objet JSON : ses champs, leur type, lesquels sont
+    # obligatoires ('required') et leurs contraintes (minLength, enum...).
+
+    # Valide : { "pseudo": "Amy", "password": "monMotDePasse" }. Invalide : { "pseudo": "A" }
+    # (pseudo trop court, password manquant) → 422.
+    Credentials:
+      type: object
+      required:
+        - pseudo
+        - password
+      properties:
+        pseudo:
+          type: string
+          minLength: 3
+          maxLength: 30
+          example: Player1
+        password:
+          type: string
+          format: password
+          minLength: 8
+          example: monMotDePasse
+    Player:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/ObjectId'
+        pseudo:
+          type: string
+          example: Player1
+        role:
+          type: string
+          enum:
+            - player
+            - admin
+        createdAt:
+          type: string
+          format: date-time
+    PlayerWithStats:
+      allOf:
+        - $ref: '#/components/schemas/Player'
+        - type: object
+          properties:
+            gamesPlayed:
+              type: integer
+              example: 3
+            weirdoCount:
+              type: integer
+              example: 27
+    Game:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/ObjectId'
+        playerId:
+          $ref: '#/components/schemas/ObjectId'
+        status:
+          type: string
+          enum:
+            - in_game
+            - finished
+        createdAt:
+          type: string
+          format: date-time
+    GameWithWeirdos:
+      allOf:
+        - $ref: '#/components/schemas/Game'
+        - type: object
+          properties:
+            weirdos:
+              type: array
+              items:
+                $ref: '#/components/schemas/Weirdo'
+    Color:
+      type: string
+      description: Couleur au format hexadécimal
+      pattern: ^#[0-9A-Fa-f]{6}$
+      example: '#FF8800'
+    DesignPart:
+      type: object
+      required:
+        - style
+        - color
+      properties:
+        style:
+          type: string
+          example: aimantine
+        color:
+          $ref: '#/components/schemas/Color'
+    # Pas de table pivot : en MongoDB, cet objet est stocké directement dans le document du
+    # weirdo. Exemple : "hair": { "style": "aimantine", "color": "#FF8800" }.
+    CharacterDesign:
+      type: object
+      properties:
+        hair:
+          $ref: '#/components/schemas/DesignPart'
+        skin:
+          $ref: '#/components/schemas/DesignPart'
+        top:
+          $ref: '#/components/schemas/DesignPart'
+        bottom:
+          $ref: '#/components/schemas/DesignPart'
+        accessory:
+          $ref: '#/components/schemas/DesignPart'
+    WeirdoSkill:
+      type: object
+      properties:
+        skillId:
+          $ref: '#/components/schemas/ObjectId'
+        level:
+          type: integer
+          minimum: 1
+          maximum: 5
+          example: 3
+    # 'readOnly': true = champ renvoyé par le serveur mais jamais accepté depuis l'app. Ici,
+    # seul 'name' est modifiable (PATCH /weirdos/{id}) : un joueur ne peut pas envoyer ses
+    # propres niveaux de compétences ni choisir des parents.
+    Weirdo:
+      type: object
+      properties:
+        id:
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          readOnly: true
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: Bloop
+        playerId:
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          readOnly: true
+        gameId:
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          readOnly: true
+        generation:
+          type: integer
+          minimum: 1
+          readOnly: true
+          example: 2
+        parents:
+          description: Vide pour un weirdo de départ, 2 IDs pour un enfant
+          type: array
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/ObjectId'
+          readOnly: true
+        characterDesign:
+          allOf:
+            - $ref: '#/components/schemas/CharacterDesign'
+          readOnly: true
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeirdoSkill'
+          readOnly: true
+        isPerfect:
+          type: boolean
+          readOnly: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+    WeirdoCreate:
+      type: object
+      required:
+        - roomId
+      properties:
+        roomId:
+          $ref: '#/components/schemas/ObjectId'
+    WeirdoCreated:
+      allOf:
+        - $ref: '#/components/schemas/Weirdo'
+        - type: object
+          properties:
+            gameFinished:
+              type: boolean
+              description: '`true` si cet enfant est parfait et termine la partie'
+    WeirdoUpdate:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+    Room:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/ObjectId'
+        creator:
+          $ref: '#/components/schemas/ObjectId'
+        guest:
+          $ref: '#/components/schemas/ObjectId'
+        status:
+          type: string
+          enum:
+            - waiting
+            - active
+            - finished
+            - declined
+        weirdoParents:
+          description: "[weirdo du créateur, weirdo de l'invité], toujours dans cet ordre"
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/ObjectId'
+        weirdoChild:
+          description: Enfant créé (null tant que la room n'est pas `finished`)
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+    RoomCreate:
+      type: object
+      required:
+        - ownWeirdoId
+        - otherWeirdoId
+      properties:
+        ownWeirdoId:
+          description: Mon weirdo (dans ma partie en cours)
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+        otherWeirdoId:
+          description: Le weirdo d'un autre joueur
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+    RoomUpdate:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - active
+            - declined
+    Skill:
+      type: object
+      required:
+        - name
+        - maxLevel
+      properties:
+        id:
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          readOnly: true
+        name:
+          type: string
+          example: Force
+        maxLevel:
+          type: integer
+          minimum: 1
+          maximum: 5
+          example: 5
