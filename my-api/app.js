@@ -3,7 +3,7 @@ import createError from 'http-errors';
 import logger from 'morgan';
 
 import indexRouter from './routes/index.js';
-import usersRouter from './routes/users.js';
+import usersRouter from './routes/players.js';
 
 import mongoose from 'mongoose';
 
@@ -17,7 +17,7 @@ app.use(logger('dev'));
 app.use(express.json());
 
 app.use('/', indexRouter);
-app.use('/users', usersRouter);
+app.use('/players', playersRouter);
 
 // Catch 404 and forward to the error handler
 app.use(function (req, res, next) {
