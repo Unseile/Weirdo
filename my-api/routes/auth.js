@@ -3,8 +3,6 @@ import bcrypt from 'bcrypt';
 import Player from '../models/Player.js';
 import { startGame } from '../services/gameService.js';
 import jwt from 'jsonwebtoken';
-import bcrypt from 'bcrypt';
-import Player from '../models/Player.js';
 
 const router = express.Router();
 
