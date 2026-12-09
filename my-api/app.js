@@ -7,6 +7,9 @@ import playersRouter from './routes/players.js';
 
 import mongoose from 'mongoose';
 
+import authRouter from './routes/auth.js';
+app.use('/auth', authRouter);
+
 await mongoose.connect(
   process.env.DATABASE_URL
 );
