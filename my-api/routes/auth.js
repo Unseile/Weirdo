@@ -10,65 +10,54 @@ const router = express.Router();
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 
 router.post('/register', async (req, res, next) => {
-  try {
     const { pseudo, password } = req.body ?? {};
+
     const errors = [];
     if (typeof pseudo !== 'string' || pseudo.trim().length < 3) {
-      errors.push({ field: 'pseudo', message: 'pseudo is required (min 3 characters)' });
+        errors.push({ field: 'pseudo', message: 'pseudo is required (min 3 characters)' });
     }
     if (typeof password !== 'string' || password.length < 8) {
-      errors.push({ field: 'password', message: 'password is required (min 8 characters)' });
+        errors.push({ field: 'password', message: 'password is required (min 8 characters)' });
     }
-    if (errors.length) return res.status(422).json({ errors });
+    if (errors.length) {
+        throw createError(422, 'Invalid data', { errors });
+    }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const player = await Player.create({ pseudo: pseudo.trim(), passwordHash });
+    const player = await Player.create({ pseudo: pseudo.trim(), passwordHash }); // 11000 -> 409 via le handler
 
     let game;
     try {
-      game = await startGame(player._id);
+        game = await startGame(player._id);
     } catch (err) {
-      await Player.deleteOne({ _id: player._id });
-      throw err;
+        await Player.deleteOne({ _id: player._id });
+        throw err;
     }
 
     res.status(201).json({ id: player.id, pseudo: player.pseudo, role: player.role, gameId: game.id });
-  } catch (err) {
-    next(err); // un pseudo déjà pris (code 11000) devient un 409 via le gestionnaire central
-  }
 });
 
 
 router.post('/login', async (req, res, next) => {
-  try {
     const { pseudo, password } = req.body ?? {};
 
     if (typeof pseudo !== 'string' || typeof password !== 'string' || !pseudo || !password) {
-      return res.status(422).json({ message: 'pseudo and password are required' });
+        throw createError(422, 'pseudo and password are required');
     }
 
-    // passwordHash est en select: false, il faut le demander explicitement
     const player = await Player.findOne({ pseudo: pseudo.trim() }).select('+passwordHash');
-
-    // On compare toujours un hash, même si le joueur n'existe pas :
-    // le temps de réponse ne révèle pas si le pseudo existe.
-    const hash = player?.passwordHash ?? DUMMY_HASH;
-    const ok = await bcrypt.compare(password, hash);
+    const ok = await bcrypt.compare(password, player?.passwordHash ?? DUMMY_HASH);
 
     if (!player || !ok) {
-      return res.status(401).json({ message: 'Invalid pseudo or password' });
+        throw createError(401, 'Invalid pseudo or password');
     }
 
     const token = jwt.sign(
-      { role: player.role },
-      process.env.JWT_SECRET,
-      { subject: player.id, expiresIn: '7d' }
+        { role: player.role },
+        process.env.JWT_SECRET,
+        { subject: player.id, expiresIn: '7d' }
     );
-
     res.json({ token });
-  } catch (err) {
-    next(err);
-  }
 });
 
 export default router;
