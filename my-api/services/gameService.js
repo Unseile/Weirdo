@@ -1,15 +1,7 @@
-<<<<<<< HEAD
 import Game from '../models/game.js';
 import Skill from '../models/skill.js';
 import Weirdo from '../models/weirdo.js';
 import WeirdoSkill from '../models/weirdoskill.js';
-=======
-import createError from 'http-errors';
-import Game from '../models/Game.js';
-import Skill from '../models/Skill.js';
-import Weirdo from '../models/Weirdo.js';
-import WeirdoSkill from '../models/WeirdoSkill.js';
->>>>>>> 014d8e59850c9044e08a8870c8c90f46183e0fea
 import { BASE_WEIRDOS } from '../seed/baseWeirdos.js';
 
 export async function startGame(playerId) {
