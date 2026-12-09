@@ -24,7 +24,7 @@ const app = express();
 // Parse the OpenAPI document.
 // The path is resolved from this file, so it works whatever the working directory is.
 const openApiDocument = yaml.load(
-  fs.readFileSync(new URL('../docs/openapi_v1-0-0.yml', import.meta.url), 'utf8')
+  fs.readFileSync(new URL('../docs/openapi_v2-0-0.yml', import.meta.url), 'utf8')
 );
 // Serve the Swagger UI documentation.
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
