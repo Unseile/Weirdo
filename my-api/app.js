@@ -3,7 +3,7 @@ import createError from 'http-errors';
 import logger from 'morgan';
 
 import indexRouter from './routes/index.js';
-import usersRouter from './routes/players.js';
+import playersRouter from './routes/players.js';
 
 import mongoose from 'mongoose';
 
