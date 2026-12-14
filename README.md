@@ -1,7 +1,7 @@
 # Conception d'un jeu pour le cours d'ArchiOWeb et DevMobil à l'HEIG-VD
 
 ## Concept de jeu
-Vous êtes à Weirdocity, une ville peuplée de « weirdos », des superhéros un peu nuls. Chaque partie débute avec 4 weirdos, dont les cinq compétences sont notées sur une échelle de 1 à 10 et démarrent à un niveau très bas. Pour obtenir un weirdo parfait, le joueur doit choisir d'accoupler des weirdos ensemble (en tenant compte de leurs compétences respectives) pour créer l'enfant parfait. 
+Vous êtes à Weirdocity, une ville peuplée de « weirdos », des superhéros un peu nuls. Chaque partie débute avec 4 weirdos, dont les cinq compétences sont notées sur une échelle de 1 à 5 et démarrent à un niveau très bas. Pour obtenir un weirdo parfait, le joueur doit choisir d'accoupler des weirdos ensemble (en tenant compte de leurs compétences respectives) pour créer l'enfant parfait. 
 
 ### Objectif et fin du jeu 
 Créer le weirdo final avec toutes les compétences au niveau maximum (10/10).
