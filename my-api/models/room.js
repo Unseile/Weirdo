@@ -3,22 +3,24 @@ const { Schema } = mongoose;
 
 const roomSchema = new Schema(
   {
-    requester: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
-    requesterWeirdo: { type: Schema.Types.ObjectId, ref: 'Weirdo', required: true },
-    target: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
-    targetWeirdo: { type: Schema.Types.ObjectId, ref: 'Weirdo', required: true },
-    status: {
-      type: String,
-      enum: ['pending', 'accepted', 'declined', 'expired', 'completed'],
-      default: 'pending'
+    creator: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
+    guest: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
+    status: { type: String, enum: ['waiting', 'active', 'finished', 'declined'], default: 'waiting' },
+    // [weirdo du créateur, weirdo de l'invité], toujours dans cet ordre
+    weirdoParents: {
+      type: [{ type: Schema.Types.ObjectId, ref: 'Weirdo' }],
+      validate: {
+        validator: (value) => value.length === 2,
+        message: 'A room has exactly 2 parent weirdos'
+      }
     },
-    child: { type: Schema.Types.ObjectId, ref: 'Weirdo', default: null },
-    expiresAt: { type: Date, required: true }
+    weirdoChild: { type: Schema.Types.ObjectId, ref: 'Weirdo', default: null },
+    finishedAt: { type: Date, default: null }
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );
 
-roomSchema.index({ target: 1, status: 1 }); // demandes reçues
-roomSchema.index({ requester: 1, status: 1 }); // demandes envoyées
+roomSchema.index({ creator: 1, status: 1 });
+roomSchema.index({ guest: 1, status: 1 });
 
 export default mongoose.model('Room', roomSchema);

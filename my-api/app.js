@@ -1,4 +1,3 @@
-//Import Swagger and Js-YALM 
 import fs from 'fs';
 import * as yaml from 'js-yaml';
 import swaggerUi from 'swagger-ui-express';
@@ -6,33 +5,36 @@ import swaggerUi from 'swagger-ui-express';
 import express from 'express';
 import createError from 'http-errors';
 import logger from 'morgan';
+import mongoose from 'mongoose';
+
+import './models/index.js';
 
 import indexRouter from './routes/index.js';
 import playersRouter from './routes/players.js';
 import authRouter from './routes/auth.js';
 
-import mongoose from 'mongoose';
+await mongoose.connect(process.env.DATABASE_URL);
+console.log(`Connecté à la base « ${mongoose.connection.name} »`);
 
-await mongoose.connect(
-  process.env.DATABASE_URL
+// Crée les collections et les index de chaque modèle, puis attend que ce soit terminé
+await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
+console.log(
+  'Collections prêtes :',
+  Object.values(mongoose.models).map((model) => model.collection.name).join(', ')
 );
 
 const app = express();
 
-// Parse the OpenAPI document.
-// The path is resolved from this file, so it works whatever the working directory is.
 const openApiDocument = yaml.load(
-  fs.readFileSync(new URL('../docs/openapi_v2-0-0.yml', import.meta.url), 'utf8')
+  fs.readFileSync(new URL('../docs/openapi_v1-0-0.yml', import.meta.url), 'utf8')
 );
-// Serve the Swagger UI documentation.
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
+app.use(logger('dev'));
 app.use(express.json());
 
-app.use(logger('dev'));
-
 app.use('/', indexRouter);
-app.use('/auth', authRouter)
+app.use('/auth', authRouter);
 app.use('/players', playersRouter);
 
 // Catch 404 and forward to the error handler
@@ -40,27 +42,23 @@ app.use(function (req, res, next) {
   next(createError(404));
 });
 
-// Gestionnaire central d'erreurs
-app.use((err, req, res, next) => {
-  if (err.code === 11000) {                       // index unique violé
-    return res.status(409).json({ message: 'Already exists', fields: err.keyValue });
+// Error handler
+app.use(function (err, req, res, next) {
+  if (err.name === 'ValidationError') {
+    const errors = Object.fromEntries(
+      Object.entries(err.errors).map(([path, e]) => [path, e.message])
+    );
+    return res.status(422).send({ message: 'Validation failed', errors });
   }
-  if (err.name === 'ValidationError') {           // validation Mongoose
-    const errors = Object.values(err.errors).map(e => ({ field: e.path, message: e.message }));
-    return res.status(422).json({ errors });
+  if (err.code === 11000) {
+    return res.status(409).send({ message: 'Duplicate value' });
   }
-  if (err.name === 'CastError') {                 // id invalide
-    return res.status(404).json({ message: 'Not found' });
+  if (err.name === 'CastError') {
+    return res.status(400).send({ message: `Invalid value for ${err.path}` });
   }
-  if (err.status === 422 && err.errors) {         // CHANGEMENT 2 : 422 avec détail des champs
-    return res.status(422).json({ message: err.message, errors: err.errors });
-  }
-  if (!err.status || err.status >= 500) console.error(err);   // CHANGEMENT 3
-  
-  const status = err.status ?? 500;
-  res.status(status).json({
-    message: status === 500 ? 'Internal server error' : err.message,
-  });
+
+  res.status(err.status ?? 500);
+  res.send({ message: err.message });
 });
 
 export default app;

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node --env-file=.env-dev --watch bin/start.js",
     "prod": "node --env-file=.env-prod bin/start.js",
-    "start": "node bin/start.js"
+    "start": "node bin/start.js",
+    "seed": "node --env-file=.env-dev seed/seedSkills.js",
+    "seed:prod": "node --env-file=.env-prod seed/seedSkills.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
