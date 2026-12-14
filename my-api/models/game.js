@@ -3,7 +3,7 @@ const { Schema } = mongoose;
 
 const gameSchema = new Schema(
   {
-    player: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
+    playerId: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
     status: { type: String, enum: ['active', 'finished', 'abandoned'], default: 'active' },
     finishedAt: Date
   },
@@ -12,7 +12,7 @@ const gameSchema = new Schema(
 
 // Règle « une seule partie en cours par joueur », garantie par la base
 gameSchema.index(
-  { player: 1 },
+  { playerId: 1 },
   { unique: true, partialFilterExpression: { status: 'active' } }
 );
 

@@ -1,8 +1,8 @@
 import express from 'express';
 import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
 import Player from '../models/player.js';
 import { startGame } from '../services/gameService.js';
-import jwt from 'jsonwebtoken';
 
 const router = express.Router();
 

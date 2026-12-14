@@ -1,43 +1,36 @@
-import Game from '../models/game.js';
-import Skill from '../models/skill.js';
-import Weirdo from '../models/weirdo.js';
-import WeirdoSkill from '../models/weirdoskill.js';
-import { BASE_WEIRDOS } from '../seed/baseWeirdos.js';
+import Game from "../models/game.js";
+import Skill from "../models/skill.js";
+import Weirdo from "../models/weirdo.js";
+import { BASE_WEIRDOS } from "../seed/baseWeirdos.js";
 
 export async function startGame(playerId) {
-  // 1. règle métier : une seule partie en cours -> 409 explicite
-  if (await Game.exists({ playerId, status: 'in_game' })) {
-    throw createError(409, 'You already have a game in progress');
-  }
-
   const skills = await Skill.find();
-  const skillByName = new Map(skills.map(s => [s.name, s]));
-
-  // 2. seed manquant -> erreur claire plutôt qu'un TypeError obscur
-  for (const base of BASE_WEIRDOS) {
-    for (const name of Object.keys(base.levels)) {
-      if (!skillByName.has(name)) {
-        throw createError(500, `Skill "${name}" missing in database (run the seed)`);
-      }
-    }
-  }
+  const skillByName = new Map(skills.map((s) => [s.name, s]));
 
   const game = await Game.create({ playerId });
   try {
     for (const base of BASE_WEIRDOS) {
-      const weirdo = await Weirdo.create({
-        playerId, gameId: game._id, name: base.name, characterDesign: base.characterDesign,
+      // Les compétences sont imbriquées dans le weirdo : un seul create suffit
+      const weirdoSkills = Object.entries(base.levels).map(([name, level]) => {
+        const skill = skillByName.get(name);
+        if (!skill) {
+          throw new Error(
+            `Skill "${name}" not found: is the skills catalog seeded?`,
+          );
+        }
+        return { skillId: skill._id, level };
       });
-      await WeirdoSkill.insertMany(
-        Object.entries(base.levels).map(([name, level]) => ({
-          weirdoId: weirdo._id, skillId: skillByName.get(name)._id, level,
-        }))
-      );
+
+      await Weirdo.create({
+        playerId,
+        gameId: game._id,
+        name: base.name,
+        characterDesign: base.characterDesign,
+        skills: weirdoSkills,
+      });
     }
   } catch (err) {
-    // pas de transaction : nettoyage manuel
-    const ids = (await Weirdo.find({ gameId: game._id }).select('_id')).map(w => w._id);
-    await WeirdoSkill.deleteMany({ weirdoId: { $in: ids } });
+    // pas de transaction : on nettoie à la main
     await Weirdo.deleteMany({ gameId: game._id });
     await Game.deleteOne({ _id: game._id });
     throw err;
