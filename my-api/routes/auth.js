@@ -13,15 +13,15 @@ const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 router.post('/register', async (req, res, next) => {
     const { pseudo, password } = req.body ?? {};
 
-    const errors = [];
+    const errors = {};
     if (typeof pseudo !== 'string' || pseudo.trim().length < 3) {
-        errors.push({ field: 'pseudo', message: 'pseudo is required (min 3 characters)' });
+        errors.pseudo = 'pseudo is required (min 3 characters)';
     }
     if (typeof password !== 'string' || password.length < 8) {
-        errors.push({ field: 'password', message: 'password is required (min 8 characters)' });
+        errors.password = 'password is required (min 8 characters)';
     }
-    if (errors.length) {
-        throw createError(422, 'Invalid data', { errors });
+    if (Object.keys(errors).length) {
+        throw createError(422, 'Validation failed', { errors });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
