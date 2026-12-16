@@ -4,12 +4,19 @@ import jwt from 'jsonwebtoken';
 import Player from '../models/player.js';
 import { startGame } from '../services/gameService.js';
 import createError from 'http-errors';
+import { authenticate, requireAdmin } from '../middlewares/auth.js';
 
 const router = express.Router();
+
+
 
 // sert à empêcher qu'un hacker devine quels pseudos existent en mesurant le temps de réponse
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 
+router.get('/', authenticate, listSkills);
+                       // tout joueur connecté
+router.post('/', authenticate, requireAdmin, createSkill);
+       // admin seulement
 router.post('/register', async (req, res, next) => {
     const { pseudo, password } = req.body ?? {};
 
