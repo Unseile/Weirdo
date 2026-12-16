@@ -26,7 +26,7 @@ console.log(
 const app = express();
 
 const openApiDocument = yaml.load(
-  fs.readFileSync(new URL('../docs/openapi_v2-0-0.yml', import.meta.url), 'utf8')
+  fs.readFileSync(new URL('../docs/openapi_v3-0-0.yml', import.meta.url), 'utf8')
 );
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
