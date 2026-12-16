@@ -30,7 +30,11 @@ const openApiDocument = yaml.load(
 );
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
-app.use(logger('dev'));
+// Log requests (except in test mode).
+if (process.env.NODE_ENV !== 'test') {
+  app.use(logger('dev'));
+}
+
 app.use(express.json());
 
 app.use('/', indexRouter);
@@ -43,22 +47,36 @@ app.use(function (req, res, next) {
 });
 
 // Error handler
-app.use(function (err, req, res, next) {
+app.use((err, req, res, next) => {  
+  // Doublon sur un index unique -> 409
+  if (err.code === 11000) {
+    const [field] = Object.keys(err.keyValue ?? {});
+    return res.status(409).send({ message: `${field} already exists` });
+  }
+
+  // Validation Mongoose -> 422
   if (err.name === 'ValidationError') {
     const errors = Object.fromEntries(
       Object.entries(err.errors).map(([path, e]) => [path, e.message])
     );
     return res.status(422).send({ message: 'Validation failed', errors });
   }
-  if (err.code === 11000) {
-    return res.status(409).send({ message: 'Duplicate value' });
-  }
-  if (err.name === 'CastError') {
-    return res.status(400).send({ message: `Invalid value for ${err.path}` });
+
+  // Validation faite à la main dans les routes (createError(422, ..., { errors }))
+  if (err.status === 422 && err.errors) {
+    return res.status(422).send({ message: err.message, errors: err.errors });
   }
 
-  res.status(err.status ?? 500);
-  res.send({ message: err.message });
+  // Id malformé qui n'a pas été attrapé avant
+  if (err.name === 'CastError') {
+    return res.status(404).send({ message: 'Not found' });
+  }
+
+  if (!err.status || err.status >= 500) console.error(err);
+  const status = err.status ?? 500;
+  res.status(status).send({
+    message: status === 500 ? 'Internal server error' : err.message,
+  });
 });
 
 export default app;
