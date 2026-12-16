@@ -30,7 +30,11 @@ const openApiDocument = yaml.load(
 );
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
-app.use(logger('dev'));
+// Log requests (except in test mode).
+if (process.env.NODE_ENV !== 'test') {
+  app.use(logger('dev'));
+}
+
 app.use(express.json());
 
 app.use('/', indexRouter);
@@ -43,7 +47,7 @@ app.use(function (req, res, next) {
 });
 
 // Error handler
-app.use((err, req, res, next) => {
+app.use((err, req, res, next) => {  
   // Doublon sur un index unique -> 409
   if (err.code === 11000) {
     const [field] = Object.keys(err.keyValue ?? {});
