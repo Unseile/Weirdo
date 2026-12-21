@@ -1,0 +1,68 @@
+import express from 'express';
+import createError from 'http-errors';
+import mongoose from 'mongoose';
+
+import { authenticate } from '../middlewares/auth.js';
+import Weirdo from '../models/weirdo.js';
+import { parsePagination } from '../utils/pagination.js';
+
+const router = express.Router();
+
+// Les documents sont envoyés tels quels (avec _id et __v), comme pour les skills.
+// skillId n'est pas peuplé : la doc annonce un simple id (schéma WeirdoSkill).
+
+// Lister MES weirdos (paginé), avec les filtres optionnels gameId, generation et isPerfect
+router.get('/', authenticate, async function (req, res) {
+  const { skip, limit } = parsePagination(req.query);
+  const filters = parseWeirdoFilters(req.query);
+  // Toujours limité au joueur connecté, quels que soient les filtres
+  filters.playerId = req.currentPlayer.id;
+
+  // Les weirdos de la page et le total, en parallèle.
+  // Tri stable : _id départage deux weirdos créés à la même milliseconde.
+  const [weirdos, total] = await Promise.all([
+    Weirdo.find(filters).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).exec(),
+    Weirdo.countDocuments(filters).exec()
+  ]);
+
+  res.set('X-Total-Count', String(total)).send(weirdos);
+});
+
+// Transforme les paramètres de l'URL (toujours des chaînes) en filtre MongoDB.
+// Valeur invalide -> 422 au même format que les erreurs de validation.
+function parseWeirdoFilters(query) {
+  const filters = {};
+  const errors = {};
+
+  if (query.gameId !== undefined) {
+    if (mongoose.isObjectIdOrHexString(query.gameId)) {
+      filters.gameId = query.gameId;
+    } else {
+      errors.gameId = 'gameId must be a valid id';
+    }
+  }
+
+  if (query.generation !== undefined) {
+    const generation = Number(query.generation);
+    if (Number.isSafeInteger(generation) && generation >= 1) {
+      filters.generation = generation;
+    } else {
+      errors.generation = 'generation must be an integer greater than or equal to 1';
+    }
+  }
+
+  if (query.isPerfect !== undefined) {
+    if (query.isPerfect === 'true' || query.isPerfect === 'false') {
+      filters.isPerfect = query.isPerfect === 'true';
+    } else {
+      errors.isPerfect = 'isPerfect must be true or false';
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    throw createError(422, 'Invalid filters', { errors });
+  }
+  return filters;
+}
+
+export default router;
