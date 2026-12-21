@@ -12,6 +12,7 @@ import './models/index.js';
 import indexRouter from './routes/index.js';
 import playersRouter from './routes/players.js';
 import authRouter from './routes/auth.js';
+import skillsRouter from './routes/skills.js';
 
 await mongoose.connect(process.env.DATABASE_URL);
 console.log(`Connecté à la base « ${mongoose.connection.name} »`);
@@ -40,6 +41,7 @@ app.use(express.json());
 app.use('/', indexRouter);
 app.use('/auth', authRouter);
 app.use('/players', playersRouter);
+app.use('/skills', skillsRouter);
 
 // Catch 404 and forward to the error handler
 app.use(function (req, res, next) {
