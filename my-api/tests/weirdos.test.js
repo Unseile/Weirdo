@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { after, beforeEach, describe, it } from 'node:test';
+
+import mongoose from 'mongoose';
+import supertest from 'supertest';
+
+import app from '../app.js';
+import Player from '../models/player.js';
+import Skill from '../models/skill.js';
+import Weirdo from '../models/weirdo.js';
+import { startGame } from '../services/gameService.js';
+import { cleanUpDatabase, generateValidJwt } from './utils.js';
+
+beforeEach(cleanUpDatabase);
+after(() => mongoose.disconnect());
+
+// Ajoute un weirdo à une partie, avec toutes les compétences du catalogue au niveau donné
+async function createWeirdo(game, { generation = 1, level = 1 } = {}) {
+  const skills = await Skill.find().exec();
+  return Weirdo.create({
+    playerId: game.playerId,
+    gameId: game._id,
+    name: `Gen ${generation} level ${level}`,
+    generation,
+    skills: skills.map((skill) => ({ skillId: skill._id, level }))
+  });
+}
+
+describe('GET /weirdos', function () {
+  // Deux joueurs, chacun avec une vraie partie de 4 weirdos de départ
+  let me, myGame, myToken, otherGame;
+  beforeEach(async function () {
+    me = await Player.create({ pseudo: 'Player1', passwordHash: 'not-a-real-hash' });
+    const other = await Player.create({ pseudo: 'Player2', passwordHash: 'not-a-real-hash' });
+    myGame = await startGame(me._id);
+    otherGame = await startGame(other._id);
+    myToken = generateValidJwt(me);
+  });
+
+  // Raccourci : GET /weirdos avec mon token et des paramètres d'URL
+  function listMyWeirdos(query = {}) {
+    return supertest(app).get('/weirdos').query(query).set('Authorization', `Bearer ${myToken}`);
+  }
+
+  it('should return 401 without a token', async function () {
+    await supertest(app).get('/weirdos').expect(401);
+  });
+
+  it('should list only my weirdos, newest first', async function () {
+    const res = await listMyWeirdos().expect(200).expect('Content-Type', /json/);
+
+    assert.equal(res.get('X-Total-Count'), '4');
+    assert.equal(res.body.length, 4);
+    for (const weirdo of res.body) {
+      assert.equal(weirdo.playerId, me.id);
+      // skillId est un simple id (pas peuplé), comme dans la doc
+      assert.match(weirdo.skills[0].skillId, /^[0-9a-f]{24}$/);
+    }
+
+    // Du plus récent au plus ancien
+    const dates = res.body.map((weirdo) => new Date(weirdo.createdAt).getTime());
+    for (let i = 1; i < dates.length; i++) {
+      assert.ok(dates[i - 1] >= dates[i], 'weirdos are not sorted by createdAt descending');
+    }
+
+    // Base de données : ce sont bien tous mes weirdos
+    const myIds = (await Weirdo.find({ playerId: me._id }).exec()).map((w) => w.id).sort();
+    assert.deepEqual(res.body.map((w) => w._id).sort(), myIds);
+  });
+
+  it('should paginate without duplicates', async function () {
+    const page1 = await listMyWeirdos({ page: 1, pageSize: 3 }).expect(200);
+    const page2 = await listMyWeirdos({ page: 2, pageSize: 3 }).expect(200);
+
+    assert.equal(page1.body.length, 3);
+    assert.equal(page2.body.length, 1);
+    // Le total compte tous les weirdos, pas seulement ceux de la page
+    assert.equal(page1.get('X-Total-Count'), '4');
+    assert.equal(page2.get('X-Total-Count'), '4');
+
+    const ids = [...page1.body, ...page2.body].map((w) => w._id);
+    assert.equal(new Set(ids).size, 4);
+  });
+
+  it('should filter by generation', async function () {
+    const child = await createWeirdo(myGame, { generation: 2 });
+
+    const res = await listMyWeirdos({ generation: 2 }).expect(200);
+
+    assert.deepEqual(res.body.map((w) => w._id), [child.id]);
+    assert.equal(res.get('X-Total-Count'), '1');
+  });
+
+  it('should filter by isPerfect', async function () {
+    const perfect = await createWeirdo(myGame, { generation: 3, level: 5 });
+    assert.equal(perfect.isPerfect, true);
+
+    const perfectRes = await listMyWeirdos({ isPerfect: 'true' }).expect(200);
+    assert.deepEqual(perfectRes.body.map((w) => w._id), [perfect.id]);
+
+    const notPerfectRes = await listMyWeirdos({ isPerfect: 'false' }).expect(200);
+    assert.equal(notPerfectRes.body.length, 4);
+    assert.ok(notPerfectRes.body.every((w) => w.isPerfect === false));
+  });
+
+  it('should filter by gameId, and never show weirdos of another player', async function () {
+    const mine = await listMyWeirdos({ gameId: myGame.id }).expect(200);
+    assert.equal(mine.body.length, 4);
+    assert.ok(mine.body.every((w) => w.gameId === myGame.id));
+
+    // La partie d'un autre joueur : ses weirdos ne sont pas à moi
+    const other = await listMyWeirdos({ gameId: otherGame.id }).expect(200);
+    assert.deepEqual(other.body, []);
+    assert.equal(other.get('X-Total-Count'), '0');
+  });
+
+  it('should return 422 for invalid filters', async function () {
+    const cases = [
+      [{ gameId: 'abc' }, 'gameId'],
+      [{ generation: '0' }, 'generation'],
+      [{ generation: 'abc' }, 'generation'],
+      [{ isPerfect: 'oui' }, 'isPerfect']
+    ];
+    for (const [query, field] of cases) {
+      const res = await listMyWeirdos(query).expect(422).expect('Content-Type', /json/);
+      assert.deepEqual(Object.keys(res.body.errors), [field]);
+    }
+  });
+
+  it('should return 422 for invalid pagination', async function () {
+    const res = await listMyWeirdos({ page: 0 }).expect(422);
+
+    assert.deepEqual(Object.keys(res.body.errors), ['page']);
+  });
+});
