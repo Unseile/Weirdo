@@ -201,3 +201,94 @@ describe('GET /weirdos/:id', function () {
     assert.deepEqual(res.body, { message: 'Weirdo not found' });
   });
 });
+
+describe('PUT /weirdos/:id', function () {
+  // Moi et un autre joueur, chacun avec une vraie partie de 4 weirdos
+  let myToken, myWeirdo, otherWeirdo;
+  beforeEach(async function () {
+    const me = await Player.create({ pseudo: 'Player1', passwordHash: 'not-a-real-hash' });
+    const other = await Player.create({ pseudo: 'Player2', passwordHash: 'not-a-real-hash' });
+    await startGame(me._id);
+    await startGame(other._id);
+    myToken = generateValidJwt(me);
+    myWeirdo = await Weirdo.findOne({ playerId: me._id }).exec();
+    otherWeirdo = await Weirdo.findOne({ playerId: other._id }).exec();
+  });
+
+  // Raccourci : PUT /weirdos/:id avec mon token
+  function renameWeirdo(id, body) {
+    return supertest(app).put(`/weirdos/${id}`).set('Authorization', `Bearer ${myToken}`).send(body);
+  }
+
+  it('should rename my weirdo', async function () {
+    const res = await renameWeirdo(myWeirdo.id, { name: '  Nouveau nom  ' })
+      .expect(200)
+      .expect('Content-Type', /json/);
+
+    // Les espaces autour sont retirés (trim dans le modèle)
+    assert.equal(res.body._id, myWeirdo.id);
+    assert.equal(res.body.name, 'Nouveau nom');
+
+    const updated = await Weirdo.findById(myWeirdo.id).exec();
+    assert.equal(updated.name, 'Nouveau nom');
+  });
+
+  it('should ignore every field except name', async function () {
+    const otherSkillId = new mongoose.Types.ObjectId();
+    await renameWeirdo(myWeirdo.id, {
+      name: 'Nouveau nom',
+      playerId: otherWeirdo.playerId,
+      gameId: otherWeirdo.gameId,
+      generation: 99,
+      parents: [otherWeirdo.id],
+      skills: [{ skillId: otherSkillId, level: 5 }],
+      isPerfect: true
+    }).expect(200);
+
+    // Base de données : seul le nom a changé
+    const updated = await Weirdo.findById(myWeirdo.id).exec();
+    assert.equal(updated.name, 'Nouveau nom');
+    assert.equal(String(updated.playerId), String(myWeirdo.playerId));
+    assert.equal(String(updated.gameId), String(myWeirdo.gameId));
+    assert.equal(updated.generation, myWeirdo.generation);
+    assert.deepEqual(updated.parents, myWeirdo.parents);
+    assert.deepEqual(updated.toObject().skills, myWeirdo.toObject().skills);
+    assert.equal(updated.isPerfect, myWeirdo.isPerfect);
+  });
+
+  it('should return 401 without a token', async function () {
+    await supertest(app).put(`/weirdos/${myWeirdo.id}`).send({ name: 'Nouveau nom' }).expect(401);
+
+    const unchanged = await Weirdo.findById(myWeirdo.id).exec();
+    assert.equal(unchanged.name, myWeirdo.name);
+  });
+
+  it("should return 403 for another player's weirdo", async function () {
+    const res = await renameWeirdo(otherWeirdo.id, { name: 'Volé' }).expect(403);
+
+    assert.deepEqual(res.body, { message: 'You are not the owner of this weirdo' });
+    const unchanged = await Weirdo.findById(otherWeirdo.id).exec();
+    assert.equal(unchanged.name, otherWeirdo.name);
+  });
+
+  it('should return 404 for an unknown or malformed id', async function () {
+    await renameWeirdo(new mongoose.Types.ObjectId(), { name: 'Nouveau nom' }).expect(404);
+    await renameWeirdo('abc', { name: 'Nouveau nom' }).expect(404);
+  });
+
+  it('should return 422 if name is missing, empty or too long', async function () {
+    for (const body of [{}, { name: '' }, { name: '   ' }, { name: 'a'.repeat(31) }]) {
+      const res = await renameWeirdo(myWeirdo.id, body).expect(422).expect('Content-Type', /json/);
+      assert.deepEqual(Object.keys(res.body.errors), ['name']);
+    }
+
+    const unchanged = await Weirdo.findById(myWeirdo.id).exec();
+    assert.equal(unchanged.name, myWeirdo.name);
+  });
+
+  it('should accept a name of exactly 30 characters', async function () {
+    const res = await renameWeirdo(myWeirdo.id, { name: 'a'.repeat(30) }).expect(200);
+
+    assert.equal(res.body.name, 'a'.repeat(30));
+  });
+});
