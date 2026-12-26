@@ -3,7 +3,7 @@ import createError from 'http-errors';
 import mongoose from 'mongoose';
 
 import { authenticate } from '../middlewares/auth.js';
-import { loadWeirdo } from '../middlewares/loaders.js';
+import { loadWeirdo, requireWeirdoOwner } from '../middlewares/loaders.js';
 import Weirdo from '../models/weirdo.js';
 import { parsePagination } from '../utils/pagination.js';
 
@@ -32,6 +32,17 @@ router.get('/', authenticate, async function (req, res) {
 // Lire un weirdo : tout joueur connecté peut lire n'importe quel weirdo (pas seulement les siens).
 // loadWeirdo renvoie 404 si l'id est mal formé ou inconnu.
 router.get('/:id', authenticate, loadWeirdo, function (req, res) {
+  res.send(req.weirdo);
+});
+
+// Renommer un de MES weirdos : seul name est modifiable. Les autres champs du body
+// (playerId, generation, skills, isPerfect...) sont ignorés.
+// requireWeirdoOwner -> 403 si le weirdo est à un autre joueur.
+// name absent, vide ou > 30 caractères -> validation du modèle -> 422 (app.js).
+router.put('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async function (req, res) {
+  req.weirdo.name = req.body?.name;
+  await req.weirdo.save();
+
   res.send(req.weirdo);
 });
 
