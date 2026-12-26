@@ -3,6 +3,7 @@ import createError from 'http-errors';
 import mongoose from 'mongoose';
 
 import { authenticate } from '../middlewares/auth.js';
+import { loadWeirdo } from '../middlewares/loaders.js';
 import Weirdo from '../models/weirdo.js';
 import { parsePagination } from '../utils/pagination.js';
 
@@ -26,6 +27,12 @@ router.get('/', authenticate, async function (req, res) {
   ]);
 
   res.set('X-Total-Count', String(total)).send(weirdos);
+});
+
+// Lire un weirdo : tout joueur connecté peut lire n'importe quel weirdo (pas seulement les siens).
+// loadWeirdo renvoie 404 si l'id est mal formé ou inconnu.
+router.get('/:id', authenticate, loadWeirdo, function (req, res) {
+  res.send(req.weirdo);
 });
 
 // Transforme les paramètres de l'URL (toujours des chaînes) en filtre MongoDB.

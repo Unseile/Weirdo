@@ -133,3 +133,71 @@ describe('GET /weirdos', function () {
     assert.deepEqual(Object.keys(res.body.errors), ['page']);
   });
 });
+
+describe('GET /weirdos/:id', function () {
+  // Moi et un autre joueur, chacun avec une vraie partie de 4 weirdos
+  let myToken, myWeirdo, otherWeirdo;
+  beforeEach(async function () {
+    const me = await Player.create({ pseudo: 'Player1', passwordHash: 'not-a-real-hash' });
+    const other = await Player.create({ pseudo: 'Player2', passwordHash: 'not-a-real-hash' });
+    await startGame(me._id);
+    await startGame(other._id);
+    myToken = generateValidJwt(me);
+    myWeirdo = await Weirdo.findOne({ playerId: me._id }).exec();
+    otherWeirdo = await Weirdo.findOne({ playerId: other._id }).exec();
+  });
+
+  it('should return one of my weirdos', async function () {
+    const res = await supertest(app)
+      .get(`/weirdos/${myWeirdo.id}`)
+      .set('Authorization', `Bearer ${myToken}`)
+      .expect(200)
+      .expect('Content-Type', /json/);
+
+    // Réponse identique à ce qui est en base
+    assert.equal(res.body._id, myWeirdo.id);
+    assert.equal(res.body.name, myWeirdo.name);
+    assert.equal(res.body.playerId, String(myWeirdo.playerId));
+    assert.equal(res.body.gameId, String(myWeirdo.gameId));
+    assert.equal(res.body.generation, myWeirdo.generation);
+    assert.equal(res.body.isPerfect, myWeirdo.isPerfect);
+    // skillId est un simple id (pas peuplé), comme dans la doc
+    assert.deepEqual(
+      res.body.skills,
+      myWeirdo.skills.map((s) => ({ skillId: String(s.skillId), level: s.level }))
+    );
+  });
+
+  it("should return another player's weirdo", async function () {
+    const res = await supertest(app)
+      .get(`/weirdos/${otherWeirdo.id}`)
+      .set('Authorization', `Bearer ${myToken}`)
+      .expect(200);
+
+    assert.equal(res.body._id, otherWeirdo.id);
+    assert.equal(res.body.playerId, String(otherWeirdo.playerId));
+  });
+
+  it('should return 401 without a token', async function () {
+    await supertest(app).get(`/weirdos/${myWeirdo.id}`).expect(401);
+  });
+
+  it('should return 404 for an unknown id', async function () {
+    const res = await supertest(app)
+      .get(`/weirdos/${new mongoose.Types.ObjectId()}`)
+      .set('Authorization', `Bearer ${myToken}`)
+      .expect(404)
+      .expect('Content-Type', /json/);
+
+    assert.deepEqual(res.body, { message: 'Weirdo not found' });
+  });
+
+  it('should return 404 for a malformed id', async function () {
+    const res = await supertest(app)
+      .get('/weirdos/abc')
+      .set('Authorization', `Bearer ${myToken}`)
+      .expect(404);
+
+    assert.deepEqual(res.body, { message: 'Weirdo not found' });
+  });
+});
