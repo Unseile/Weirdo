@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 
 import { authenticate } from '../middlewares/auth.js';
 import { loadWeirdo, requireWeirdoOwner } from '../middlewares/loaders.js';
+import Game from '../models/game.js';
 import Weirdo from '../models/weirdo.js';
 import { parsePagination } from '../utils/pagination.js';
 
@@ -44,6 +45,32 @@ router.put('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async function 
   await req.weirdo.save();
 
   res.send(req.weirdo);
+});
+
+// Supprimer un de MES weirdos (un admin ne peut pas supprimer ceux des autres : 403).
+// Refus 409 avec un code, pour que l'app affiche le bon message :
+// - WEIRDO_PERFECT : un weirdo parfait est le résultat final d'une partie ;
+// - MIN_WEIRDOS : une partie en cours garde au moins 4 weirdos (pas de limite si finished).
+// Limite connue : deux suppressions simultanées peuvent passer sous 4 (il faudrait une transaction).
+router.delete('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async function (req, res) {
+  const weirdo = req.weirdo;
+
+  if (weirdo.isPerfect) {
+    throw createError(409, 'A perfect weirdo cannot be deleted', { code: 'WEIRDO_PERFECT' });
+  }
+
+  const game = await Game.findById(weirdo.gameId).exec();
+  if (game?.status === 'in_game') {
+    const weirdosInGame = await Weirdo.countDocuments({ gameId: weirdo.gameId }).exec();
+    if (weirdosInGame <= 4) {
+      throw createError(409, 'A game in progress must keep at least 4 weirdos', {
+        code: 'MIN_WEIRDOS'
+      });
+    }
+  }
+
+  await weirdo.deleteOne();
+  res.sendStatus(204);
 });
 
 // Transforme les paramètres de l'URL (toujours des chaînes) en filtre MongoDB.
