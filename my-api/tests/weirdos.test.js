@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import supertest from 'supertest';
 
 import app from '../app.js';
+import Game from '../models/game.js';
 import Player from '../models/player.js';
 import Skill from '../models/skill.js';
 import Weirdo from '../models/weirdo.js';
@@ -290,5 +291,93 @@ describe('PUT /weirdos/:id', function () {
     const res = await renameWeirdo(myWeirdo.id, { name: 'a'.repeat(30) }).expect(200);
 
     assert.equal(res.body.name, 'a'.repeat(30));
+  });
+});
+
+describe('DELETE /weirdos/:id', function () {
+  // Moi (4 weirdos de départ + 1 en plus) et un autre joueur (4 weirdos de départ)
+  let me, myGame, myToken, extraWeirdo, otherWeirdo;
+  beforeEach(async function () {
+    me = await Player.create({ pseudo: 'Player1', passwordHash: 'not-a-real-hash' });
+    const other = await Player.create({ pseudo: 'Player2', passwordHash: 'not-a-real-hash' });
+    myGame = await startGame(me._id);
+    await startGame(other._id);
+    myToken = generateValidJwt(me);
+    extraWeirdo = await createWeirdo(myGame, { generation: 2 });
+    otherWeirdo = await Weirdo.findOne({ playerId: other._id }).exec();
+  });
+
+  // Raccourci : DELETE /weirdos/:id avec un token (le mien par défaut)
+  function deleteWeirdo(id, token = myToken) {
+    return supertest(app).delete(`/weirdos/${id}`).set('Authorization', `Bearer ${token}`);
+  }
+
+  it('should delete my weirdo when my game keeps at least 4', async function () {
+    const res = await deleteWeirdo(extraWeirdo.id).expect(204);
+
+    assert.equal(res.text, '');
+    assert.equal(await Weirdo.findById(extraWeirdo.id).exec(), null);
+    assert.equal(await Weirdo.countDocuments({ gameId: myGame._id }), 4);
+  });
+
+  it('should return 401 without a token', async function () {
+    await supertest(app).delete(`/weirdos/${extraWeirdo.id}`).expect(401);
+
+    assert.ok(await Weirdo.exists({ _id: extraWeirdo._id }));
+  });
+
+  it("should return 403 for another player's weirdo", async function () {
+    await deleteWeirdo(otherWeirdo.id).expect(403);
+
+    assert.ok(await Weirdo.exists({ _id: otherWeirdo._id }));
+  });
+
+  it("should return 403 for another player's weirdo, even for an admin", async function () {
+    const admin = await Player.create({ pseudo: 'Admin1', passwordHash: 'not-a-real-hash', role: 'admin' });
+
+    await deleteWeirdo(extraWeirdo.id, generateValidJwt(admin)).expect(403);
+
+    assert.ok(await Weirdo.exists({ _id: extraWeirdo._id }));
+  });
+
+  it('should return 404 for an unknown or malformed id', async function () {
+    await deleteWeirdo(new mongoose.Types.ObjectId()).expect(404);
+    await deleteWeirdo('abc').expect(404);
+  });
+
+  it('should return 409 WEIRDO_PERFECT for a perfect weirdo', async function () {
+    const perfect = await createWeirdo(myGame, { generation: 3, level: 5 });
+    assert.equal(perfect.isPerfect, true);
+
+    const res = await deleteWeirdo(perfect.id).expect(409).expect('Content-Type', /json/);
+
+    assert.deepEqual(res.body, {
+      code: 'WEIRDO_PERFECT',
+      message: 'A perfect weirdo cannot be deleted'
+    });
+    assert.ok(await Weirdo.exists({ _id: perfect._id }));
+  });
+
+  it('should return 409 MIN_WEIRDOS when my game in progress has only 4 weirdos', async function () {
+    await Weirdo.deleteOne({ _id: extraWeirdo._id });
+    const baseWeirdo = await Weirdo.findOne({ gameId: myGame._id }).exec();
+
+    const res = await deleteWeirdo(baseWeirdo.id).expect(409).expect('Content-Type', /json/);
+
+    assert.deepEqual(res.body, {
+      code: 'MIN_WEIRDOS',
+      message: 'A game in progress must keep at least 4 weirdos'
+    });
+    assert.equal(await Weirdo.countDocuments({ gameId: myGame._id }), 4);
+  });
+
+  it('should allow going below 4 weirdos in a finished game', async function () {
+    await Weirdo.deleteOne({ _id: extraWeirdo._id });
+    await Game.updateOne({ _id: myGame._id }, { status: 'finished', finishedAt: new Date() });
+    const baseWeirdo = await Weirdo.findOne({ gameId: myGame._id }).exec();
+
+    await deleteWeirdo(baseWeirdo.id).expect(204);
+
+    assert.equal(await Weirdo.countDocuments({ gameId: myGame._id }), 3);
   });
 });

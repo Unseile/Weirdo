@@ -78,9 +78,11 @@ app.use((err, req, res, next) => {
 
   if (!err.status || err.status >= 500) console.error(err);
   const status = err.status ?? 500;
-  res.status(status).send({
-    message: status === 500 ? 'Internal server error' : err.message,
-  });
+  const body = { message: status === 500 ? 'Internal server error' : err.message };
+  // Code métier pour l'app (ex. createError(409, msg, { code: 'WEIRDO_PERFECT' })).
+  // err.expose n'est vrai que pour les 4xx : un code interne (ex. ECONNREFUSED) reste caché.
+  if (err.expose && err.code) body.code = err.code;
+  res.status(status).send(body);
 });
 
 export default app;
