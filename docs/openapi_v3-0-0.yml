@@ -60,7 +60,8 @@ info:
     - **Verrouillage étendu** : un joueur ne peut être que dans une seule room `waiting`
       **ou `playing`**, et ses weirdos restent verrouillés pendant le jeu.
     - **Classement** : nouvelle route `GET /leaderboard`, les joueurs classés selon la
-      génération de leur meilleur weirdo parfait (moins de générations = mieux).
+      génération de leur meilleur weirdo parfait dans leur partie en cours (moins de
+      générations = mieux).
 
     ## Nouveautés de la v2.0.0
     - **Expiration des demandes** : une room `waiting` expire après 3 minutes sans réponse
@@ -836,15 +837,15 @@ paths:
       tags:
         - Leaderboard
       summary: Classement des joueurs (moins de générations = meilleur)
-      # [v3][À CONFIRMER] Pas de 'security: []' : la route demande un JWT comme les autres.
-      # Pour la rendre publique (comme /skills), ajouter 'security: []'.
+      # [v3] Pas de 'security: []' : la route demande un JWT comme les autres (décidé en groupe).
       description: |
-        Classe les joueurs selon la génération de leur **meilleur weirdo parfait**, toutes
-        parties confondues : moins de générations = meilleur rang. Seuls les joueurs qui ont
-        au moins un weirdo parfait apparaissent.
+        Classe les joueurs selon la génération de leur **meilleur weirdo parfait**, dans leur
+        **partie en cours** (`in_game`) uniquement : moins de générations = meilleur rang. Seuls
+        les joueurs qui ont au moins un weirdo parfait dans leur partie en cours apparaissent ;
+        un joueur dont la partie est terminée sort du classement.
 
         Agrégation MongoDB sur la collection weirdos :
-        1. `$match` : `isPerfect: true` ;
+        1. `$match` : `isPerfect: true` et `gameId` parmi les parties `in_game` ;
         2. `$sort` : `generation` croissante, puis `createdAt` croissante ;
         3. `$group` par `playerId`, en gardant le premier weirdo (le meilleur) ;
         4. `$lookup` vers players pour le pseudo ;
