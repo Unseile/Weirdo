@@ -104,8 +104,8 @@ describe('GET /games/:id/candidates', function () {
     // Cas artificiel : la room est entre deux autres joueurs, mais un de ses parents est un weirdo
     // d'un joueur libre. Ça vérifie que le filtre « verrouillé » marche seul, sans le filtre sur les joueurs.
     const owner = await createPlayerWithGame('Owner');
-    const a = await createPlayerWithGame('A');
-    const b = await createPlayerWithGame('B');
+    const a = await createPlayerWithGame('PlayerA');
+    const b = await createPlayerWithGame('PlayerB');
     await Room.create({
       creator: a.player._id,
       guest: b.player._id,
@@ -139,7 +139,7 @@ describe('GET /games/:id/candidates', function () {
 
   it('should return at most 10 candidates, without duplicates', async function () {
     // 3 joueurs × 4 weirdos = 12 possibles
-    for (const pseudo of ['P1', 'P2', 'P3']) {
+    for (const pseudo of ['Player1', 'Player2', 'Player3']) {
       await createPlayerWithGame(pseudo);
     }
 
