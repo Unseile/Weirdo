@@ -3,8 +3,11 @@ import createError from 'http-errors';
 
 import { authenticate } from '../middlewares/auth.js';
 import { loadGame, requireGameOwner } from '../middlewares/loaders.js';
+
 import Game from '../models/game.js';
 import Weirdo from '../models/weirdo.js';
+import Room from '../models/room.js';
+
 import { startGame } from '../services/gameService.js';
 import { parsePagination } from '../utils/pagination.js';
 
@@ -12,6 +15,11 @@ const router = express.Router();
 
 // Mêmes valeurs que le champ status du modèle Game
 const GAME_STATUSES = ['in_game', 'finished'];
+
+const MAX_CANDIDATES = 10;
+
+// Une room dans l'un de ces statuts « occupe » ses deux joueurs (doc v3) : on ne leur propose pas de partenaire
+const BUSY_ROOM_STATUSES = ['waiting', 'playing'];
 
 // Les documents sont envoyés tels quels (avec _id et __v), comme pour les skills et les weirdos.
 
@@ -51,6 +59,38 @@ router.post('/', authenticate, async function (req, res) {
 // requireGameOwner renvoie 403 si la partie est à un autre joueur.
 router.get('/:id', authenticate, loadGame, requireGameOwner, async function (req, res) {
   res.send(await withWeirdos(req.game));
+});
+
+// Jusqu'à 10 weirdos d'autres joueurs, tirés au hasard (étape d'agrégation $sample).
+// Un weirdo n'est proposé que si son propriétaire a une partie in_game et n'est pas dans une room
+// waiting/playing. Cette dernière condition suffit aussi pour « weirdo non verrouillé » : un weirdo
+// n'est verrouillé que dans une room où son propriétaire est créateur ou invité.
+// 403/404 comme GET /games/:id ; 409 si MA partie est terminée.
+router.get('/:id/candidates', authenticate, loadGame, requireGameOwner, async function (req, res) {
+  if (req.game.status !== 'in_game') {
+    throw createError(409, 'This game is finished');
+  }
+
+  // Joueurs déjà dans une room en attente ou en cours (créateur ou invité)
+  const busyRooms = { status: { $in: BUSY_ROOM_STATUSES } };
+  const [creators, guests] = await Promise.all([
+    Room.distinct('creator', busyRooms).exec(),
+    Room.distinct('guest', busyRooms).exec()
+  ]);
+
+  // Parties en cours des autres joueurs libres (une seule partie in_game par joueur)
+  const gameIds = await Game.distinct('_id', {
+    status: 'in_game',
+    playerId: { $nin: [req.game.playerId, ...creators, ...guests] }
+  }).exec();
+
+  // Weirdos de ces parties, tirés au hasard. Le $match passe avant le $sample : pas de doublon possible.
+  const candidates = await Weirdo.aggregate([
+    { $match: { gameId: { $in: gameIds } } },
+    { $sample: { size: MAX_CANDIDATES } }
+  ]);
+
+  res.send(candidates);
 });
 
 // La partie et ses weirdos dans l'ordre de création (forme GameWithWeirdos de la doc)
