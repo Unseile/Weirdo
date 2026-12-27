@@ -62,20 +62,24 @@ router.get('/:id', authenticate, loadGame, requireGameOwner, async function (req
 });
 
 // Jusqu'à 10 weirdos d'autres joueurs, tirés au hasard (étape d'agrégation $sample).
-// Un weirdo n'est proposé que si son propriétaire a une partie in_game et n'est pas dans une room
-// waiting/playing. Cette dernière condition suffit aussi pour « weirdo non verrouillé » : un weirdo
-// n'est verrouillé que dans une room où son propriétaire est créateur ou invité.
+// Conditions de la doc v3, toutes vérifiées ici :
+// - le propriétaire a une partie in_game ;
+// - le weirdo n'est pas verrouillé (pas parent dans une room waiting/playing) ;
+// - le propriétaire n'est pas dans une room waiting/playing (créateur ou invité).
+// TODO : exclure aussi les weirdos retired quand le champ existera sur Weirdo.
 // 403/404 comme GET /games/:id ; 409 si MA partie est terminée.
 router.get('/:id/candidates', authenticate, loadGame, requireGameOwner, async function (req, res) {
   if (req.game.status !== 'in_game') {
     throw createError(409, 'This game is finished');
   }
 
-  // Joueurs déjà dans une room en attente ou en cours (créateur ou invité)
+  // Joueurs déjà dans une room en attente ou en cours (créateur ou invité),
+  // et weirdos verrouillés (parents dans ces rooms). distinct aplatit le tableau weirdoParents.
   const busyRooms = { status: { $in: BUSY_ROOM_STATUSES } };
-  const [creators, guests] = await Promise.all([
+  const [creators, guests, lockedWeirdoIds] = await Promise.all([
     Room.distinct('creator', busyRooms).exec(),
-    Room.distinct('guest', busyRooms).exec()
+    Room.distinct('guest', busyRooms).exec(),
+    Room.distinct('weirdoParents', busyRooms).exec()
   ]);
 
   // Parties en cours des autres joueurs libres (une seule partie in_game par joueur)
@@ -86,7 +90,7 @@ router.get('/:id/candidates', authenticate, loadGame, requireGameOwner, async fu
 
   // Weirdos de ces parties, tirés au hasard. Le $match passe avant le $sample : pas de doublon possible.
   const candidates = await Weirdo.aggregate([
-    { $match: { gameId: { $in: gameIds } } },
+    { $match: { gameId: { $in: gameIds }, _id: { $nin: lockedWeirdoIds } } },
     { $sample: { size: MAX_CANDIDATES } }
   ]);
 

@@ -12,7 +12,7 @@ Le code est évalué et chaque membre du groupe doit pouvoir l'expliquer. On pr�
 - On fait nos commits nous-mêmes.
 
 ## Contrat de l'API
-- La documentation de l'API (`docs/openapi_v2-0-0.yaml`) fait référence. Les routes, les codes HTTP et la forme des réponses ne changent pas sans notre accord, parce que l'app mobile et la doc en dépendent.
+- La documentation de l'API (`docs/openapi_v3-0-0.yml`) fait référence. Les routes, les codes HTTP et la forme des réponses ne changent pas sans notre accord, parce que l'app mobile et la doc en dépendent.
 - Si un changement de contrat est validé, mets à jour la doc dans la même modification.
 
 ## Décisions qui ne sont pas dans le code

@@ -7,7 +7,7 @@ const roomSchema = new Schema(
   {
     creator: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
     guest: { type: Schema.Types.ObjectId, ref: 'Player', required: true },
-    status: { type: String, enum: ['waiting', 'finished', 'declined', 'expired'], default: 'waiting' },
+    status: { type: String, enum: ['waiting', 'playing', 'finished', 'failed', 'declined', 'expired'], default: 'waiting' },
     // [weirdo du créateur, weirdo de l'invité], toujours dans cet ordre
     weirdoParents: {
       type: [{ type: Schema.Types.ObjectId, ref: 'Weirdo' }],
