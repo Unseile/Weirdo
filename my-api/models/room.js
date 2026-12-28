@@ -50,4 +50,15 @@ const roomSchema = new Schema(
 roomSchema.index({ creator: 1, status: 1 });
 roomSchema.index({ guest: 1, status: 1 });
 
+// Un joueur crée au plus une room en cours, et est invité dans au plus une : garanti par la base,
+// même si deux requêtes arrivent en même temps (ex. double clic). La seconde échoue -> 409 (app.js).
+roomSchema.index(
+  { creator: 1 },
+  { unique: true, partialFilterExpression: { status: { $in: BUSY_ROOM_STATUSES } } }
+);
+roomSchema.index(
+  { guest: 1 },
+  { unique: true, partialFilterExpression: { status: { $in: BUSY_ROOM_STATUSES } } }
+);
+
 export default mongoose.model('Room', roomSchema);

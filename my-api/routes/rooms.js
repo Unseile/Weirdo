@@ -1,10 +1,15 @@
 import express from 'express';
 import createError from 'http-errors';
+import mongoose from 'mongoose';
 
 import { authenticate } from '../middlewares/auth.js';
 import { loadRoom, requireRoomParticipant } from '../middlewares/loaders.js';
 
-import Room from '../models/room.js';
+import Game from '../models/game.js';
+import Room, { BUSY_ROOM_STATUSES } from '../models/room.js';
+import Weirdo from '../models/weirdo.js';
+
+import { sendToPlayer } from '../realtime/wsServer.js';
 
 import { parsePagination } from '../utils/pagination.js';
 
@@ -46,11 +51,118 @@ router.get('/', authenticate, async function (req, res) {
   res.set('X-Total-Count', String(total)).send(rooms);
 });
 
+// Proposer un accouplement : crée une room waiting entre moi (creator) et le propriétaire de
+// otherWeirdoId (guest), puis prévient l'invité par WebSocket.
+// Limite connue : deux demandes simultanées peuvent passer si un joueur est créateur dans l'une et
+// invité dans l'autre (les index uniques de Room vérifient chaque rôle séparément).
+router.post('/', authenticate, async function (req, res) {
+  const { ownWeirdo, otherWeirdo } = await loadParents(req.body);
+  const creator = req.currentPlayer.id;
+  const guest = String(otherWeirdo.playerId);
+
+  if (String(ownWeirdo.playerId) !== creator) {
+    throw createError(403, 'You are not the owner of this weirdo');
+  }
+  if (guest === creator) {
+    throw validationError({ otherWeirdoId: 'otherWeirdoId must belong to another player' });
+  }
+  await checkGamesInProgress(ownWeirdo, otherWeirdo);
+
+  await expireOverdueRooms([creator, guest]);
+  await checkAvailability([creator, guest], [ownWeirdo._id, otherWeirdo._id]);
+
+  // status (waiting) et expiresAt (+ 3 minutes) viennent des valeurs par défaut du modèle
+  const room = await Room.create({ creator, guest, weirdoParents: [ownWeirdo._id, otherWeirdo._id] });
+
+  // Si l'invité n'est pas connecté, le message est perdu : il verra la room avec GET /rooms
+  sendToPlayer(guest, 'room:invitation', room);
+
+  res.status(201).set('Location', `/rooms/${room.id}`).send(room);
+});
+
 // Lire UNE room, réservé à ses deux participants (créateur et invité). loadRoom renvoie 404 si l'id est
 // mal formé ou inconnu ; requireRoomParticipant renvoie 403 si je ne suis ni le créateur ni l'invité.
 router.get('/:id', authenticate, loadRoom, requireRoomParticipant, function (req, res) {
   res.send(req.room);
 });
+
+// Erreur 422 au même format que les erreurs de validation Mongoose
+function validationError(errors) {
+  return createError(422, 'Validation failed', { errors });
+}
+
+// Lit ownWeirdoId et otherWeirdoId dans le body et charge les deux weirdos.
+// Champ manquant, id mal formé ou weirdo inexistant -> 422, avec une entrée par champ fautif.
+async function loadParents(body) {
+  const { ownWeirdoId, otherWeirdoId } = body ?? {};
+  const [ownWeirdo, otherWeirdo] = await Promise.all([findWeirdo(ownWeirdoId), findWeirdo(otherWeirdoId)]);
+
+  const errors = {};
+  if (!ownWeirdo) {
+    errors.ownWeirdoId = 'ownWeirdoId must be the id of an existing weirdo';
+  }
+  if (!otherWeirdo) {
+    errors.otherWeirdoId = 'otherWeirdoId must be the id of an existing weirdo';
+  }
+  if (Object.keys(errors).length > 0) {
+    throw validationError(errors);
+  }
+
+  return { ownWeirdo, otherWeirdo };
+}
+
+// Le weirdo avec cet id, ou null si l'id est absent, mal formé ou inconnu
+async function findWeirdo(id) {
+  return mongoose.isObjectIdOrHexString(id) ? Weirdo.findById(id).exec() : null;
+}
+
+// Les deux weirdos doivent être dans une partie en cours, sinon 422
+async function checkGamesInProgress(ownWeirdo, otherWeirdo) {
+  const [ownGame, otherGame] = await Promise.all([
+    Game.exists({ _id: ownWeirdo.gameId, status: 'in_game' }),
+    Game.exists({ _id: otherWeirdo.gameId, status: 'in_game' })
+  ]);
+
+  const errors = {};
+  if (!ownGame) {
+    errors.ownWeirdoId = 'ownWeirdoId must be in a game in progress';
+  }
+  if (!otherGame) {
+    errors.otherWeirdoId = 'otherWeirdoId must be in a game in progress';
+  }
+  if (Object.keys(errors).length > 0) {
+    throw validationError(errors);
+  }
+}
+
+// Passe en expired les demandes de ces joueurs restées sans réponse, pour qu'elles ne les bloquent plus.
+// TODO : à remplacer par le minuteur général, qui enverra aussi room:expired.
+async function expireOverdueRooms(playerIds) {
+  await Room.updateMany(
+    {
+      status: 'waiting',
+      expiresAt: { $lte: new Date() },
+      $or: [{ creator: { $in: playerIds } }, { guest: { $in: playerIds } }]
+    },
+    { status: 'expired' }
+  ).exec();
+}
+
+// 409 si un des joueurs est déjà dans une room waiting ou playing, ou si un des weirdos est verrouillé
+async function checkAvailability(playerIds, weirdoIds) {
+  const busyRoom = await Room.exists({
+    status: { $in: BUSY_ROOM_STATUSES },
+    $or: [
+      { creator: { $in: playerIds } },
+      { guest: { $in: playerIds } },
+      { weirdoParents: { $in: weirdoIds } }
+    ]
+  });
+
+  if (busyRoom) {
+    throw createError(409, 'One of the players or weirdos is already in a room in progress');
+  }
+}
 
 // Vérifie les paramètres de l'URL (toujours des chaînes).
 // Valeur invalide -> 422 au même format que les erreurs de validation, avec une entrée par paramètre fautif.

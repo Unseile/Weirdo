@@ -429,6 +429,9 @@ paths:
         Sans réponse de l'invité avant `expiresAt`, la room passe en `expired`
         et les deux weirdos sont déverrouillés.
 
+        Les deux weirdos doivent être dans une partie `in_game` : un weirdo d'une partie
+        terminée est refusé (`422`), même si son propriétaire a une autre partie en cours.
+
         **Temps réel :** l'invité reçoit `room:invitation`.
       requestBody:
         required: true
@@ -462,7 +465,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '422':
-          description: "Champ manquant ou ID mal formé ; weirdo inexistant ; `otherWeirdoId` m'appartient ;\nmon weirdo n'est pas dans ma partie en cours ; l'autre joueur n'a pas de partie `in_game`.\n"
+          # [v3] « l'autre joueur n'a pas de partie `in_game` » → chaque weirdo doit être dans une partie en cours
+          description: "Champ manquant ou ID mal formé ; weirdo inexistant ; `otherWeirdoId` m'appartient ;\nun des deux weirdos n'est pas dans une partie `in_game`.\n"
           content:
             application/json:
               schema:
