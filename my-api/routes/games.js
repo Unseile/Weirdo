@@ -6,7 +6,7 @@ import { loadGame, requireGameOwner } from '../middlewares/loaders.js';
 
 import Game from '../models/game.js';
 import Weirdo from '../models/weirdo.js';
-import Room from '../models/room.js';
+import Room, { BUSY_ROOM_STATUSES } from '../models/room.js';
 
 import { startGame } from '../services/gameService.js';
 import { parsePagination } from '../utils/pagination.js';
@@ -17,9 +17,6 @@ const router = express.Router();
 const GAME_STATUSES = ['in_game', 'finished'];
 
 const MAX_CANDIDATES = 10;
-
-// Une room dans l'un de ces statuts « occupe » ses deux joueurs (doc v3) : on ne leur propose pas de partenaire
-const BUSY_ROOM_STATUSES = ['waiting', 'playing'];
 
 // Les documents sont envoyés tels quels (avec _id et __v), comme pour les skills et les weirdos.
 

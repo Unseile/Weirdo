@@ -79,6 +79,10 @@ info:
     Les routes protégées attendent le header `Authorization: Bearer <JWT>`, obtenu via
     `POST /auth/login`. Le token contient l'ID du joueur et son rôle (`player` ou `admin`).
 
+    ## Format des ressources
+    L'identifiant d'une ressource s'appelle `_id`, comme dans MongoDB. Les documents peuvent
+    aussi contenir `__v`, un numéro de version interne à Mongoose : l'app doit l'ignorer.
+
     ## Déroulement d'un accouplement
     1. Le créateur fait `POST /rooms` → room `waiting` avec une date `expiresAt`,
        l'invité reçoit `room:invitation`.
@@ -209,11 +213,24 @@ paths:
               $ref: '#/components/schemas/Credentials'
       responses:
         '201':
-          description: Joueur créé
+          description: Joueur créé, avec l'ID de sa première partie
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Player'
+                type: object
+                properties:
+                  _id:
+                    $ref: '#/components/schemas/ObjectId'
+                  pseudo:
+                    type: string
+                    example: Player1
+                  role:
+                    type: string
+                    enum:
+                      - player
+                      - admin
+                  gameId:
+                    $ref: '#/components/schemas/ObjectId'
         '409':
           description: Pseudo déjà pris
           content:
@@ -1015,7 +1032,7 @@ components:
         pseudo:
           type: string
           minLength: 3
-          maxLength: 30
+          maxLength: 20
           example: Player1
         password:
           type: string
@@ -1025,7 +1042,7 @@ components:
     Player:
       type: object
       properties:
-        id:
+        _id:
           $ref: '#/components/schemas/ObjectId'
         pseudo:
           type: string
@@ -1052,7 +1069,7 @@ components:
     Game:
       type: object
       properties:
-        id:
+        _id:
           $ref: '#/components/schemas/ObjectId'
         playerId:
           $ref: '#/components/schemas/ObjectId'
@@ -1120,7 +1137,7 @@ components:
     Weirdo:
       type: object
       properties:
-        id:
+        _id:
           allOf:
             - $ref: '#/components/schemas/ObjectId'
           readOnly: true
@@ -1308,7 +1325,7 @@ components:
     Room:
       type: object
       properties:
-        id:
+        _id:
           $ref: '#/components/schemas/ObjectId'
         creator:
           $ref: '#/components/schemas/ObjectId'
@@ -1386,7 +1403,7 @@ components:
         - name
         - maxLevel
       properties:
-        id:
+        _id:
           allOf:
             - $ref: '#/components/schemas/ObjectId'
           readOnly: true

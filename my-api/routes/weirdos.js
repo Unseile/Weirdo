@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { authenticate } from '../middlewares/auth.js';
 import { loadWeirdo, requireWeirdoOwner } from '../middlewares/loaders.js';
 import Game from '../models/game.js';
+import Room, { BUSY_ROOM_STATUSES } from '../models/room.js';
 import Weirdo from '../models/weirdo.js';
 import { parsePagination } from '../utils/pagination.js';
 
@@ -50,6 +51,7 @@ router.put('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async function 
 // Supprimer un de MES weirdos (un admin ne peut pas supprimer ceux des autres : 403).
 // Refus 409 avec un code, pour que l'app affiche le bon message :
 // - WEIRDO_PERFECT : un weirdo parfait est le résultat final d'une partie ;
+// - WEIRDO_LOCKED : le weirdo est parent dans une room waiting ou playing ;
 // - MIN_WEIRDOS : une partie en cours garde au moins 4 weirdos (pas de limite si finished).
 // Limite connue : deux suppressions simultanées peuvent passer sous 4 (il faudrait une transaction).
 router.delete('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async function (req, res) {
@@ -57,6 +59,11 @@ router.delete('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async functi
 
   if (weirdo.isPerfect) {
     throw createError(409, 'A perfect weirdo cannot be deleted', { code: 'WEIRDO_PERFECT' });
+  }
+
+  // weirdoParents est un tableau : MongoDB cherche si le weirdo est l'un des deux parents
+  if (await Room.exists({ weirdoParents: weirdo._id, status: { $in: BUSY_ROOM_STATUSES } })) {
+    throw createError(409, 'This weirdo is used in a room in progress', { code: 'WEIRDO_LOCKED' });
   }
 
   const game = await Game.findById(weirdo.gameId).exec();

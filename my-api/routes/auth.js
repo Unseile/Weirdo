@@ -38,7 +38,7 @@ router.post('/register', async (req, res, next) => {
         throw err;
     }
 
-    res.status(201).json({ id: player.id, pseudo: player.pseudo, role: player.role, gameId: game.id });
+    res.status(201).json({ _id: player.id, pseudo: player.pseudo, role: player.role, gameId: game.id });
 });
 
 

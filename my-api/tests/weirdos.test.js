@@ -7,6 +7,7 @@ import supertest from 'supertest';
 import app from '../app.js';
 import Game from '../models/game.js';
 import Player from '../models/player.js';
+import Room from '../models/room.js';
 import Skill from '../models/skill.js';
 import Weirdo from '../models/weirdo.js';
 import { startGame } from '../services/gameService.js';
@@ -296,10 +297,10 @@ describe('PUT /weirdos/:id', function () {
 
 describe('DELETE /weirdos/:id', function () {
   // Moi (4 weirdos de départ + 1 en plus) et un autre joueur (4 weirdos de départ)
-  let me, myGame, myToken, extraWeirdo, otherWeirdo;
+  let me, myGame, myToken, other, extraWeirdo, otherWeirdo;
   beforeEach(async function () {
     me = await Player.create({ pseudo: 'Player1', passwordHash: 'not-a-real-hash' });
-    const other = await Player.create({ pseudo: 'Player2', passwordHash: 'not-a-real-hash' });
+    other = await Player.create({ pseudo: 'Player2', passwordHash: 'not-a-real-hash' });
     myGame = await startGame(me._id);
     await startGame(other._id);
     myToken = generateValidJwt(me);
@@ -356,6 +357,50 @@ describe('DELETE /weirdos/:id', function () {
       message: 'A perfect weirdo cannot be deleted'
     });
     assert.ok(await Weirdo.exists({ _id: perfect._id }));
+  });
+
+  // Une room entre l'autre joueur (créateur) et moi (invité), avec le weirdo donné comme parent
+  function createRoomWith(weirdo, status) {
+    return Room.create({
+      creator: other._id,
+      guest: me._id,
+      status,
+      weirdoParents: [otherWeirdo._id, weirdo._id]
+    });
+  }
+
+  for (const status of ['waiting', 'playing']) {
+    it(`should return 409 WEIRDO_LOCKED for a parent in a ${status} room`, async function () {
+      await createRoomWith(extraWeirdo, status);
+
+      const res = await deleteWeirdo(extraWeirdo.id).expect(409).expect('Content-Type', /json/);
+
+      assert.deepEqual(res.body, {
+        code: 'WEIRDO_LOCKED',
+        message: 'This weirdo is used in a room in progress'
+      });
+      assert.ok(await Weirdo.exists({ _id: extraWeirdo._id }));
+    });
+  }
+
+  it('should delete a weirdo whose rooms are all over', async function () {
+    for (const status of ['finished', 'failed', 'declined', 'expired']) {
+      await createRoomWith(extraWeirdo, status);
+    }
+
+    await deleteWeirdo(extraWeirdo.id).expect(204);
+
+    assert.equal(await Weirdo.findById(extraWeirdo.id).exec(), null);
+  });
+
+  it('should return WEIRDO_LOCKED before MIN_WEIRDOS when both apply', async function () {
+    await Weirdo.deleteOne({ _id: extraWeirdo._id });
+    const baseWeirdo = await Weirdo.findOne({ gameId: myGame._id }).exec();
+    await createRoomWith(baseWeirdo, 'waiting');
+
+    const res = await deleteWeirdo(baseWeirdo.id).expect(409);
+
+    assert.equal(res.body.code, 'WEIRDO_LOCKED');
   });
 
   it('should return 409 MIN_WEIRDOS when my game in progress has only 4 weirdos', async function () {
