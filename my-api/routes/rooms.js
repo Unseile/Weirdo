@@ -6,7 +6,7 @@ import { authenticate } from '../middlewares/auth.js';
 import { loadRoom, requireRoomParticipant } from '../middlewares/loaders.js';
 
 import Game from '../models/game.js';
-import Room, { BUSY_ROOM_STATUSES } from '../models/room.js';
+import Room, { BUSY_ROOM_STATUSES, READY_DELAY_MS } from '../models/room.js';
 import Weirdo from '../models/weirdo.js';
 
 import { sendToPlayer } from '../realtime/wsServer.js';
@@ -18,6 +18,9 @@ const router = express.Router();
 // Mêmes valeurs que le champ status du modèle Room
 const ROOM_STATUSES = ['waiting', 'playing', 'finished', 'failed', 'declined', 'expired'];
 const ROOM_ROLES = ['creator', 'guest'];
+
+// Réponses possibles à une demande (PUT /rooms/:id)
+const ROOM_ANSWERS = ['accepted', 'declined'];
 
 // Les documents sont envoyés tels quels (avec _id et __v), comme pour les games et les weirdos.
 
@@ -86,6 +89,41 @@ router.get('/:id', authenticate, loadRoom, requireRoomParticipant, function (req
   res.send(req.room);
 });
 
+// Répondre à une demande : accepted (invité uniquement) lance la phase de jeu, declined la refuse (invité)
+// ou l'annule (créateur). L'enfant n'est pas créé ici : il le sera à la fin du mini-jeu.
+router.put('/:id', authenticate, loadRoom, requireRoomParticipant, async function (req, res) {
+  const answer = req.body?.status;
+  if (!ROOM_ANSWERS.includes(answer)) {
+    throw validationError({ status: `status must be one of: ${ROOM_ANSWERS.join(', ')}` });
+  }
+
+  const creator = String(req.room.creator);
+  const guest = String(req.room.guest);
+  const isCreator = req.currentPlayer.id === creator;
+  if (answer === 'accepted' && isCreator) {
+    throw createError(403, 'Only the guest can accept this room');
+  }
+
+  const changes =
+    answer === 'accepted'
+      ? { status: 'playing', expiresAt: new Date(Date.now() + READY_DELAY_MS) }
+      : { status: 'declined' };
+  const room = await updateWaitingRoom(req.room._id, changes);
+  if (!room) {
+    await expireIfOverdue(req.room._id);
+    throw createError(409, 'This room is no longer waiting for an answer');
+  }
+
+  if (answer === 'accepted') {
+    sendToPlayer(creator, 'room:accepted', room);
+    sendToPlayer(guest, 'room:accepted', room);
+  } else {
+    sendToPlayer(isCreator ? guest : creator, 'room:declined', room);
+  }
+
+  res.send(room);
+});
+
 // Erreur 422 au même format que les erreurs de validation Mongoose
 function validationError(errors) {
   return createError(422, 'Validation failed', { errors });
@@ -132,6 +170,32 @@ async function checkGamesInProgress(ownWeirdo, otherWeirdo) {
   }
   if (Object.keys(errors).length > 0) {
     throw validationError(errors);
+  }
+}
+
+// Modifie la room seulement si elle attend encore une réponse, et renvoie la room modifiée (null sinon).
+// Le test et la modification sont une seule opération MongoDB : si l'invité accepte pendant que le
+// créateur annule, un seul des deux réussit.
+function updateWaitingRoom(roomId, changes) {
+  return Room.findOneAndUpdate(
+    { _id: roomId, status: 'waiting', expiresAt: { $gt: new Date() } },
+    changes,
+    { returnDocument: 'after' }
+  ).exec();
+}
+
+// Si la room est encore waiting mais que sa date limite est dépassée : la passe en expired et prévient
+// les deux joueurs. Ne fait rien si elle a un autre statut.
+async function expireIfOverdue(roomId) {
+  const room = await Room.findOneAndUpdate(
+    { _id: roomId, status: 'waiting', expiresAt: { $lte: new Date() } },
+    { status: 'expired' },
+    { returnDocument: 'after' }
+  ).exec();
+
+  if (room) {
+    sendToPlayer(room.creator, 'room:expired', room);
+    sendToPlayer(room.guest, 'room:expired', room);
   }
 }
 
