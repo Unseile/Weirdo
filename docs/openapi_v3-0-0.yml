@@ -29,6 +29,10 @@ openapi: 3.0.3
 # [v3] Le tableau WebSocket est maintenant séparé en deux : messages envoyés par le serveur
 # et messages envoyés par le client (nouveau en v3, pour le mini-jeu).
 
+# [v3] Connexion WebSocket décrite pour WsMini (token dans un en-tête, canal player:<id>).
+# [v3][À CONFIRMER] Format des messages client → serveur (minigame:ready, minigame:input) : à
+# fixer avec WsMini (RPC ou canal) quand le mini-jeu sera codé.
+
 # [v3] La 'description' ci-dessous est un bloc de texte : on ne peut pas y mettre de
 # commentaires. Parties modifiées : premier paragraphe, nouvelle section « Nouveautés de la
 # v3.0.0 », « Déroulement d'un accouplement » (étapes 2 à 5 et les deux dernières phrases),
@@ -136,9 +140,20 @@ info:
     ne répondent pas : un appareil planté ne reste pas « connecté » indéfiniment.
 
     ## Temps réel (WebSocket)
-    Connexion : `wss://<host>/ws?token=<JWT>` (connexion refusée si le token est invalide).
+    Le serveur utilise la librairie [WsMini](https://github.com/Chabloz/WsMini). Connexion à
+    `wss://<host>/ws` avec son client : `new WSClient(url).connect(<JWT>)`. Le token est envoyé
+    dans l'en-tête `Sec-WebSocket-Protocol`, pas dans l'URL (il n'apparaît donc pas dans les logs).
 
-    Tous les messages sont du JSON `{ "type": "...", "payload": { ... } }`, dans les deux sens.
+    Token absent, faux ou expiré → le serveur envoie `{ "action": "auth-failed" }` et ferme la
+    connexion (`connect()` échoue). Token valide → `{ "action": "auth-success" }`, et la connexion
+    est ajoutée automatiquement au canal `player:<id du joueur>`. Un joueur connecté sur deux
+    appareils reçoit ses messages sur les deux. Un joueur ne peut pas s'abonner au canal d'un autre,
+    et aucun client ne peut publier dans ces canaux.
+
+    Les messages du serveur sont du JSON `{ "type": "...", "payload": { ... } }`. WsMini les place
+    dans une enveloppe : `{ "action": "pub", "chan": "player:<id>", "msg": { "type": "...", "payload": { ... } } }`.
+    Avec `wsClient.sub("player:<id>", callback)`, l'app reçoit directement `{ type, payload }`.
+
     Les actions sur les ressources passent toujours par l'API REST : le client n'envoie par
     WebSocket que les messages du mini-jeu.
 
