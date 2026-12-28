@@ -16,6 +16,7 @@ import skillsRouter from './routes/skills.js';
 import weirdosRouter from './routes/weirdos.js';
 import gamesRouter from './routes/games.js';
 import leaderboardRouter from './routes/leaderboard.js';
+import roomsRouter from './routes/rooms.js';
 
 await mongoose.connect(process.env.DATABASE_URL);
 console.log(`Connecté à la base « ${mongoose.connection.name} »`);
@@ -48,6 +49,7 @@ app.use('/skills', skillsRouter);
 app.use('/weirdos', weirdosRouter);
 app.use('/games', gamesRouter);
 app.use('/leaderboard', leaderboardRouter);
+app.use('/rooms', roomsRouter);
 
 // Catch 404 and forward to the error handler
 app.use(function (req, res, next) {
