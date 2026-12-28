@@ -26,7 +26,7 @@ describe('POST /auth/register', function () {
       .expect('Content-Type', /json/);
 
     // Réponse : ids au bon format, aucune autre propriété (surtout pas le hash).
-    const { id, gameId, ...rest } = res.body;
+    const { _id: id, gameId, ...rest } = res.body;
     assert.match(id, /^[0-9a-f]{24}$/);
     assert.match(gameId, /^[0-9a-f]{24}$/);
     assert.deepEqual(rest, { pseudo: 'Player1', role: 'player' });
@@ -77,7 +77,7 @@ describe('POST /auth/login', function () {
   beforeEach(async function () {
     // Fixture : un joueur inscrit (chaque test prépare ses propres données).
     const res = await supertest(app).post('/auth/register').send(credentials);
-    playerId = res.body.id;
+    playerId = res.body._id;
   });
 
   it('should return a valid token', async function () {
