@@ -2,6 +2,7 @@ import express from 'express';
 import createError from 'http-errors';
 
 import { authenticate } from '../middlewares/auth.js';
+import { loadRoom, requireRoomParticipant } from '../middlewares/loaders.js';
 
 import Room from '../models/room.js';
 
@@ -43,6 +44,12 @@ router.get('/', authenticate, async function (req, res) {
   ]);
 
   res.set('X-Total-Count', String(total)).send(rooms);
+});
+
+// Lire UNE room, réservé à ses deux participants (créateur et invité). loadRoom renvoie 404 si l'id est
+// mal formé ou inconnu ; requireRoomParticipant renvoie 403 si je ne suis ni le créateur ni l'invité.
+router.get('/:id', authenticate, loadRoom, requireRoomParticipant, function (req, res) {
+  res.send(req.room);
 });
 
 // Vérifie les paramètres de l'URL (toujours des chaînes).
