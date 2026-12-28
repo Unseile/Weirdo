@@ -3,6 +3,9 @@ const { Schema } = mongoose;
 
 const ROOM_LIFETIME_MS = 3 * 60 * 1000;
 
+// Après l'acceptation, temps laissé aux deux joueurs pour être prêts à jouer (doc v3)
+export const READY_DELAY_MS = 30 * 1000;
+
 // Une room dans l'un de ces statuts « occupe » ses deux joueurs et verrouille ses deux weirdos (doc v3)
 export const BUSY_ROOM_STATUSES = ['waiting', 'playing'];
 

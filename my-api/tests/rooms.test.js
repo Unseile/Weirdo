@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
-import { after, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 
 import mongoose from 'mongoose';
 import supertest from 'supertest';
@@ -12,7 +12,7 @@ import Game from '../models/game.js';
 import Player from '../models/player.js';
 import Room from '../models/room.js';
 import Weirdo from '../models/weirdo.js';
-import { startRealtime, stopRealtime } from '../realtime/wsServer.js';
+import { sendToPlayer, startRealtime, stopRealtime } from '../realtime/wsServer.js';
 import { startGame } from '../services/gameService.js';
 import { cleanUpDatabase, generateValidJwt } from './utils.js';
 
@@ -182,5 +182,166 @@ describe('POST /rooms', function () {
       stopRealtime();
       server.close();
     }
+  });
+});
+
+describe('PUT /rooms/:id', function () {
+  let server, creator, guest, outsider, room;
+  let clients = [];
+
+  before(async function () {
+    server = http.createServer(app).listen(0);
+    await once(server, 'listening');
+    startRealtime(server);
+  });
+
+  beforeEach(async function () {
+    creator = await createPlayerWithGame('Creator');
+    guest = await createPlayerWithGame('Guest');
+    outsider = await createPlayerWithGame('Outsider');
+    room = await createRoom(creator, guest);
+  });
+
+  afterEach(function () {
+    clients.forEach((client) => client.close());
+    clients = [];
+  });
+
+  after(function () {
+    stopRealtime();
+    server.close();
+  });
+
+  // Raccourci : PUT /rooms/:id avec le token d'un joueur
+  function putRoom(user, status, id = room.id) {
+    return supertest(app).put(`/rooms/${id}`).set('Authorization', `Bearer ${user.token}`).send({ status });
+  }
+
+  async function statusInDb() {
+    return (await Room.findById(room._id).exec()).status;
+  }
+
+  // Connecte un joueur au WebSocket. La fonction renvoyée donne tous les messages reçus depuis :
+  // elle envoie un message 'end' et l'attend, donc tout ce qui a été envoyé avant est déjà arrivé.
+  async function listen(user) {
+    const client = new WSClient(`ws://127.0.0.1:${server.address().port}/ws`);
+    clients.push(client);
+    await client.connect(user.token);
+
+    const messages = [];
+    let onEnd;
+    const ended = new Promise((resolve) => (onEnd = resolve));
+    await client.sub(`player:${user.player.id}`, (message) => {
+      if (message.type === 'end') onEnd();
+      else messages.push(message);
+    });
+
+    return async function received() {
+      sendToPlayer(user.player.id, 'end', {});
+      await ended;
+      return messages;
+    };
+  }
+
+  it('should let the guest accept: playing, 30 seconds to be ready, both players notified', async function () {
+    const creatorMessages = await listen(creator);
+    const guestMessages = await listen(guest);
+    const start = Date.now();
+
+    const res = await putRoom(guest, 'accepted').expect(200).expect('Content-Type', /json/);
+
+    assert.equal(res.body._id, room.id);
+    assert.equal(res.body.status, 'playing');
+    assert.equal(res.body.weirdoChild, null);
+    // 30 secondes, à 1 seconde près
+    assert.ok(Math.abs(new Date(res.body.expiresAt) - start - 30 * 1000) < 1000);
+    assert.equal(await statusInDb(), 'playing');
+
+    const expected = [{ type: 'room:accepted', payload: res.body }];
+    assert.deepEqual(await creatorMessages(), expected);
+    assert.deepEqual(await guestMessages(), expected);
+  });
+
+  it('should let the guest decline and notify only the creator', async function () {
+    const creatorMessages = await listen(creator);
+    const guestMessages = await listen(guest);
+
+    const res = await putRoom(guest, 'declined').expect(200);
+
+    assert.equal(res.body.status, 'declined');
+    assert.equal(await statusInDb(), 'declined');
+    assert.deepEqual(await creatorMessages(), [{ type: 'room:declined', payload: res.body }]);
+    assert.deepEqual(await guestMessages(), []);
+  });
+
+  it('should let the creator cancel and notify only the guest', async function () {
+    const creatorMessages = await listen(creator);
+    const guestMessages = await listen(guest);
+
+    const res = await putRoom(creator, 'declined').expect(200);
+
+    assert.equal(res.body.status, 'declined');
+    assert.deepEqual(await creatorMessages(), []);
+    assert.deepEqual(await guestMessages(), [{ type: 'room:declined', payload: res.body }]);
+  });
+
+  it('should return 401 without a token', async function () {
+    await supertest(app).put(`/rooms/${room.id}`).send({ status: 'accepted' }).expect(401);
+  });
+
+  it('should return 404 for an unknown or malformed id', async function () {
+    await putRoom(guest, 'accepted', new mongoose.Types.ObjectId()).expect(404);
+    await putRoom(guest, 'accepted', 'abc').expect(404);
+  });
+
+  it('should return 403 for a player who is not in the room', async function () {
+    await putRoom(outsider, 'accepted').expect(403);
+    assert.equal(await statusInDb(), 'waiting');
+  });
+
+  it('should return 403 if the creator accepts their own room', async function () {
+    await putRoom(creator, 'accepted').expect(403);
+    assert.equal(await statusInDb(), 'waiting');
+  });
+
+  it('should return 422 for a missing or invalid status', async function () {
+    // Les vrais statuts d'une room ne sont pas des réponses : le client ne peut pas les imposer
+    for (const status of [undefined, 'playing', 'finished']) {
+      const res = await putRoom(guest, status).expect(422);
+      assert.deepEqual(Object.keys(res.body.errors), ['status']);
+    }
+    assert.equal(await statusInDb(), 'waiting');
+  });
+
+  it('should return 409 if the room is no longer waiting', async function () {
+    for (const status of ['playing', 'finished', 'failed', 'declined', 'expired']) {
+      await Room.updateOne({ _id: room._id }, { status }).exec();
+
+      await putRoom(guest, 'accepted').expect(409);
+      await putRoom(creator, 'declined').expect(409);
+
+      assert.equal(await statusInDb(), status);
+    }
+  });
+
+  it('should return 409, expire the room and notify both players if the answer is too late', async function () {
+    await Room.updateOne({ _id: room._id }, { expiresAt: new Date(Date.now() - 1000) }).exec();
+    const creatorMessages = await listen(creator);
+    const guestMessages = await listen(guest);
+
+    await putRoom(guest, 'accepted').expect(409);
+
+    assert.equal(await statusInDb(), 'expired');
+    for (const messages of [await creatorMessages(), await guestMessages()]) {
+      assert.deepEqual(messages.map((m) => [m.type, m.payload.status]), [['room:expired', 'expired']]);
+    }
+  });
+
+  it('should accept only one answer when both players answer at once', async function () {
+    const responses = await Promise.all([putRoom(guest, 'accepted'), putRoom(creator, 'declined')]);
+
+    assert.deepEqual(responses.map((res) => res.status).sort(), [200, 409]);
+    const winner = responses.find((res) => res.status === 200);
+    assert.equal(await statusInDb(), winner.body.status);
   });
 });
