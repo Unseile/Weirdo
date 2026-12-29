@@ -11,6 +11,8 @@ import Weirdo from '../models/weirdo.js';
 
 import { sendToPlayer } from '../realtime/wsServer.js';
 
+import { expireOverdueRooms } from '../services/roomExpiration.js';
+
 import { parsePagination } from '../utils/pagination.js';
 
 const router = express.Router();
@@ -71,8 +73,10 @@ router.post('/', authenticate, async function (req, res) {
   }
   await checkGamesInProgress(ownWeirdo, otherWeirdo);
 
-  await expireOverdueRooms([creator, guest]);
-  await checkAvailability([creator, guest], [ownWeirdo._id, otherWeirdo._id]);
+  // Sans attendre le minuteur : une room dépassée ne doit pas bloquer cette demande
+  const players = [creator, guest];
+  await expireOverdueRooms({ $or: [{ creator: { $in: players } }, { guest: { $in: players } }] });
+  await checkAvailability(players, [ownWeirdo._id, otherWeirdo._id]);
 
   // status (waiting) et expiresAt (+ 3 minutes) viennent des valeurs par défaut du modèle
   const room = await Room.create({ creator, guest, weirdoParents: [ownWeirdo._id, otherWeirdo._id] });
@@ -110,7 +114,7 @@ router.put('/:id', authenticate, loadRoom, requireRoomParticipant, async functio
       : { status: 'declined' };
   const room = await updateWaitingRoom(req.room._id, changes);
   if (!room) {
-    await expireIfOverdue(req.room._id);
+    await expireOverdueRooms({ _id: req.room._id });
     throw createError(409, 'This room is no longer waiting for an answer');
   }
 
@@ -181,34 +185,6 @@ function updateWaitingRoom(roomId, changes) {
     { _id: roomId, status: 'waiting', expiresAt: { $gt: new Date() } },
     changes,
     { returnDocument: 'after' }
-  ).exec();
-}
-
-// Si la room est encore waiting mais que sa date limite est dépassée : la passe en expired et prévient
-// les deux joueurs. Ne fait rien si elle a un autre statut.
-async function expireIfOverdue(roomId) {
-  const room = await Room.findOneAndUpdate(
-    { _id: roomId, status: 'waiting', expiresAt: { $lte: new Date() } },
-    { status: 'expired' },
-    { returnDocument: 'after' }
-  ).exec();
-
-  if (room) {
-    sendToPlayer(room.creator, 'room:expired', room);
-    sendToPlayer(room.guest, 'room:expired', room);
-  }
-}
-
-// Passe en expired les demandes de ces joueurs restées sans réponse, pour qu'elles ne les bloquent plus.
-// TODO : à remplacer par le minuteur général, qui enverra aussi room:expired.
-async function expireOverdueRooms(playerIds) {
-  await Room.updateMany(
-    {
-      status: 'waiting',
-      expiresAt: { $lte: new Date() },
-      $or: [{ creator: { $in: playerIds } }, { guest: { $in: playerIds } }]
-    },
-    { status: 'expired' }
   ).exec();
 }
 
