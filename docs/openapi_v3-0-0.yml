@@ -290,7 +290,7 @@ paths:
       tags:
         - Players
       summary: Lister les joueurs avec leurs statistiques (admin)
-      description: "Agrégation MongoDB sur la collection players, avec un `$lookup` vers games (nombre de parties) et un `$lookup` vers weirdos (nombre de weirdos).\n"
+      description: "Agrégation MongoDB sur la collection players, avec un `$lookup` vers games (nombre de parties, en cours et terminées) et un `$lookup` vers weirdos (nombre de weirdos). Joueurs triés par pseudo.\n"
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
