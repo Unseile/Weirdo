@@ -52,6 +52,27 @@ npm run dev
 - La variable `MONGODB_URI` est déjà définie dans les variables d'environnement de Render.
 - Documentation de l'API : `https://weirdo-14wu.onrender.com/api-docs`
 
+### Créer le premier administrateur
+
+Le plan gratuit de Render n'a pas de terminal : on lance le script depuis sa machine, directement sur Atlas.
+Créer dans `my-api/` un fichier `.env-atlas` (**jamais commité**, ignoré par `/.env*` dans `.gitignore`) :
+
+```bash
+DATABASE_URL="mongodb+srv://<utilisateur>:<mot de passe>@<cluster>/Prod"
+ADMIN_PSEUDO="<pseudo de l'admin>"
+ADMIN_PASSWORD="<mot de passe de l'admin>"
+```
+
+Puis, dans `my-api/` :
+
+```bash
+npm run admin:create
+```
+
+- Mettre les valeurs entre guillemets : sans guillemets, `#` commence un commentaire.
+- Ne pas écrire ces variables dans la ligne de commande : l'historique du terminal garderait les mots de passe.
+- Le script ne fait rien si un administrateur existe déjà : on peut le relancer sans risque.
+
 
 ## Technologies utilisées
 

@@ -9,6 +9,7 @@
     "start": "node bin/start.js",
     "seed": "node --env-file=.env-dev seed/seedSkills.js",
     "seed:prod": "node --env-file=.env-prod seed/seedSkills.js",
+    "admin:create": "node --env-file=.env-atlas scripts/create-admin.js",
     "test": "node --env-file=.env-test --test --test-concurrency=1"
   },
   "dependencies": {
