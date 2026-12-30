@@ -2,7 +2,6 @@ import express from 'express';
 
 import { authenticate } from '../middlewares/auth.js';
 
-import Game from '../models/game.js';
 import Player from '../models/player.js';
 import Weirdo from '../models/weirdo.js';
 
@@ -10,18 +9,15 @@ import { parsePagination } from '../utils/pagination.js';
 
 const router = express.Router();
 
-// Classement des joueurs selon la génération de leur meilleur weirdo parfait, dans leur partie
-// en cours uniquement (une seule partie in_game par joueur). Moins de générations = meilleur rang ;
+// Classement des joueurs selon la génération de leur meilleur weirdo parfait, toutes parties
+// confondues (en cours et terminées). Moins de générations = meilleur rang ;
 // à égalité, le premier arrivé gagne. Seuls les joueurs avec au moins un weirdo parfait apparaissent.
 router.get('/', authenticate, async function (req, res) {
   const { skip, limit } = parsePagination(req.query);
 
-  // Parties en cours de tous les joueurs
-  const gameIds = await Game.distinct('_id', { status: 'in_game' }).exec();
-
   const [result] = await Weirdo.aggregate([
-    // 1. Les weirdos parfaits des parties en cours
-    { $match: { isPerfect: true, gameId: { $in: gameIds } } },
+    // 1. Tous les weirdos parfaits, quelle que soit leur partie (un weirdo parfait termine sa partie)
+    { $match: { isPerfect: true } },
     // 2. Le meilleur d'abord : génération la plus basse, puis le plus ancien (_id départage)
     { $sort: { generation: 1, createdAt: 1, _id: 1 } },
     // 3. Une ligne par joueur : $first garde son meilleur weirdo (grâce au tri juste avant)
