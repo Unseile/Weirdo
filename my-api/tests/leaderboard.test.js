@@ -85,24 +85,34 @@ describe('GET /leaderboard', function () {
     ]);
   });
 
-  it('should only count the game in progress', async function () {
-    // Une ancienne partie terminée avec un très bon weirdo parfait…
-    await createWeirdo(me.game, 2);
+  it('should count finished games too', async function () {
+    // Cas réel : un weirdo parfait termine la partie de son joueur, qui reste classé
+    const perfect = await createWeirdo(me.game, 3);
     await Game.updateOne({ _id: me.game._id }, { status: 'finished', finishedAt: new Date() }).exec();
-    // … et la nouvelle partie en cours, avec un weirdo parfait moins bon
-    const newGame = await startGame(me.player._id);
-    const current = await createWeirdo(newGame, 5);
-
-    // Un autre joueur dont la partie est terminée : il n'apparaît pas
-    const finished = await createPlayerWithGame('Finished');
-    await createWeirdo(finished.game, 1);
-    await Game.updateOne({ _id: finished.game._id }, { status: 'finished', finishedAt: new Date() }).exec();
 
     const res = await getLeaderboard().expect(200);
 
+    assert.equal(res.get('X-Total-Count'), '1');
+    assert.equal(res.body[0].weirdoId, perfect.id);
+    assert.equal(res.body[0].gameId, me.game.id);
+    assert.equal(res.body[0].bestGeneration, 3);
+  });
+
+  it('should keep the best weirdo across all games of a player', async function () {
+    // Une ancienne partie terminée avec un très bon weirdo parfait…
+    const best = await createWeirdo(me.game, 2);
+    await Game.updateOne({ _id: me.game._id }, { status: 'finished', finishedAt: new Date() }).exec();
+    // … et la nouvelle partie en cours, avec un weirdo parfait moins bon
+    const newGame = await startGame(me.player._id);
+    await createWeirdo(newGame, 5);
+
+    const res = await getLeaderboard().expect(200);
+
+    // Une seule ligne pour le joueur, avec le meilleur weirdo et la partie où il l'a obtenu
     assert.equal(res.body.length, 1);
-    assert.equal(res.body[0].weirdoId, current.id);
-    assert.equal(res.body[0].bestGeneration, 5);
+    assert.equal(res.body[0].weirdoId, best.id);
+    assert.equal(res.body[0].gameId, me.game.id);
+    assert.equal(res.body[0].bestGeneration, 2);
   });
 
   it('should rank by generation, then the first to get there', async function () {
