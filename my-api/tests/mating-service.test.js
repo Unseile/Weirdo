@@ -42,11 +42,12 @@ describe('childName', function () {
 });
 
 describe('childSkills', function () {
-  // Catalogue de 3 compétences, dont une avec un maximum à 3
+  // Catalogue de 4 compétences : Charisme (toujours au hasard) et Intelligence (maximum à 3)
   const strength = { _id: new mongoose.Types.ObjectId(), name: 'Force', maxLevel: 5 };
   const agility = { _id: new mongoose.Types.ObjectId(), name: 'Agilité', maxLevel: 5 };
-  const charisma = { _id: new mongoose.Types.ObjectId(), name: 'Charisme', maxLevel: 3 };
-  const catalog = [strength, agility, charisma];
+  const intelligence = { _id: new mongoose.Types.ObjectId(), name: 'Intelligence', maxLevel: 3 };
+  const charisma = { _id: new mongoose.Types.ObjectId(), name: 'Charisme', maxLevel: 5 };
+  const catalog = [strength, agility, intelligence, charisma];
 
   // Un parent avec ces niveaux : { Force: 3, ... } -> skills: [{ skillId, level }]
   function parentWith(levels) {
@@ -57,56 +58,86 @@ describe('childSkills', function () {
     };
   }
 
+  // Parents utilisés par la plupart des tests : Force entre 3 et 5, Agilité entre 1 et 2
+  const parentA = parentWith({ Force: 3, Agilité: 2, Intelligence: 1, Charisme: 5 });
+  const parentB = parentWith({ Force: 5, Agilité: 1, Intelligence: 3, Charisme: 5 });
+
   it('should give one entry per skill of the catalog, in the catalog order', function () {
-    const skills = childSkills(
-      parentWith({ Force: 1, Agilité: 1, Charisme: 1 }),
-      parentWith({ Force: 1, Agilité: 1, Charisme: 1 }),
-      catalog
-    );
+    const skills = childSkills(parentA, parentB, catalog);
 
     assert.deepEqual(
       skills.map((s) => s.skillId),
-      [strength._id, agility._id, charisma._id]
+      [strength._id, agility._id, intelligence._id, charisma._id]
     );
   });
 
-  it('should use the average of the parents, rounded up', function () {
-    const skills = childSkills(
-      parentWith({ Force: 3, Agilité: 1, Charisme: 2 }),
-      parentWith({ Force: 4, Agilité: 2, Charisme: 2 }),
-      catalog
-    );
+  it('should give the lowest level of the parents when the random value is 0', function () {
+    const skills = childSkills(parentA, parentB, catalog, fakeRandom(0));
 
-    // (3+4)/2 = 3.5 -> 4 ; (1+2)/2 = 1.5 -> 2 ; (2+2)/2 = 2 -> 2
+    // Force 3/5 -> 3, Agilité 2/1 -> 1, Intelligence 1/3 -> 1, Charisme (au hasard) -> 1
     assert.deepEqual(
       skills.map((s) => s.level),
-      [4, 2, 2]
+      [3, 1, 1, 1]
     );
+  });
+
+  it('should give the highest level of the parents when the random value is 0.99', function () {
+    const skills = childSkills(parentA, parentB, catalog, fakeRandom(0.99));
+
+    // Force 3/5 -> 5, Agilité 2/1 -> 2, Intelligence 1/3 -> 3, Charisme (au hasard) -> 5
+    assert.deepEqual(
+      skills.map((s) => s.level),
+      [5, 2, 3, 5]
+    );
+  });
+
+  it('should include the levels between the parents', function () {
+    // Force entre 3 et 5 : 3 valeurs possibles, 0.5 tombe au milieu -> 4
+    const skills = childSkills(parentA, parentB, catalog, fakeRandom(0.5));
+
+    assert.equal(skills[0].level, 4);
+  });
+
+  it('should draw Charisme between 1 and maxLevel, whatever the parents', function () {
+    // Les deux parents ont Charisme à 5, mais l'enfant peut avoir 1
+    const skills = childSkills(parentA, parentB, catalog, fakeRandom(0));
+
+    assert.equal(skills[3].level, 1);
+  });
+
+  it('should stay within the rules with the real random', function () {
+    for (let i = 0; i < 100; i++) {
+      const [force, agilite, intel, charisme] = childSkills(parentA, parentB, catalog).map((s) => s.level);
+
+      assert.ok(Number.isInteger(force) && force >= 3 && force <= 5, `Force ${force}`);
+      assert.ok(Number.isInteger(agilite) && agilite >= 1 && agilite <= 2, `Agilité ${agilite}`);
+      assert.ok(Number.isInteger(intel) && intel >= 1 && intel <= 3, `Intelligence ${intel}`);
+      assert.ok(Number.isInteger(charisme) && charisme >= 1 && charisme <= 5, `Charisme ${charisme}`);
+    }
   });
 
   it('should never exceed maxLevel', function () {
-    // Charisme a maxLevel 3 : même avec deux parents à 5, l'enfant reste à 3
+    // Intelligence a maxLevel 3 : même avec deux parents à 5, l'enfant reste à 3
     const skills = childSkills(
-      parentWith({ Force: 5, Agilité: 5, Charisme: 5 }),
-      parentWith({ Force: 5, Agilité: 5, Charisme: 5 }),
-      catalog
+      parentWith({ Force: 5, Agilité: 5, Intelligence: 5, Charisme: 5 }),
+      parentWith({ Force: 5, Agilité: 5, Intelligence: 5, Charisme: 5 }),
+      catalog,
+      fakeRandom(0.99)
     );
 
-    assert.deepEqual(
-      skills.map((s) => s.level),
-      [5, 5, 3]
-    );
+    assert.equal(skills[2].level, 3);
   });
 
   it('should count a skill missing on a parent as level 1', function () {
-    // Le parent A n'a pas Force : il compte pour 1 -> (1+4)/2 = 2.5 -> 3
+    // Le parent A n'a pas Force : il compte pour 1 -> entre 1 et 4, le tirage 0 donne 1
     const skills = childSkills(
-      parentWith({ Agilité: 2, Charisme: 2 }),
-      parentWith({ Force: 4, Agilité: 2, Charisme: 2 }),
-      catalog
+      parentWith({ Agilité: 2, Intelligence: 2, Charisme: 2 }),
+      parentWith({ Force: 4, Agilité: 2, Intelligence: 2, Charisme: 2 }),
+      catalog,
+      fakeRandom(0)
     );
 
-    assert.equal(skills[0].level, 3);
+    assert.equal(skills[0].level, 1);
   });
 });
 

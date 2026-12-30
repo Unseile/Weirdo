@@ -37,16 +37,34 @@ export function childName(parentA, parentB) {
   return `Enfant de ${parentA.name} et ${parentB.name}`.slice(0, MAX_NAME_LENGTH).trimEnd();
 }
 
-// Pour chaque compétence du catalogue : moyenne des deux parents arrondie à l'entier supérieur,
-// sans dépasser maxLevel. Une compétence absente chez un parent compte pour le niveau 1.
-export function childSkills(parentA, parentB, catalog) {
+// Compétence toujours tirée au hasard chez l'enfant, sans tenir compte des parents (« le rizz »).
+// Repérée par son nom : à changer ici si la compétence est renommée dans le catalogue.
+const RANDOM_SKILL_NAME = 'Charisme';
+
+// Entier au hasard entre min et max, bornes comprises (ex. 3 et 5 -> 3, 4 ou 5)
+function randomInt(min, max, random) {
+  return min + Math.floor(random() * (max - min + 1));
+}
+
+// Pour chaque compétence du catalogue :
+// - Charisme : niveau au hasard entre 1 et maxLevel ;
+// - les autres : niveau au hasard entre ceux des deux parents (bornes comprises), sans dépasser maxLevel.
+// Une compétence absente chez un parent compte pour le niveau 1.
+// random est injecté pour pouvoir fixer le hasard dans les tests.
+export function childSkills(parentA, parentB, catalog, random = Math.random) {
   const levelOf = (weirdo, skill) =>
     weirdo.skills.find((entry) => String(entry.skillId) === String(skill._id))?.level ?? 1;
 
-  return catalog.map((skill) => ({
-    skillId: skill._id,
-    level: Math.min(Math.ceil((levelOf(parentA, skill) + levelOf(parentB, skill)) / 2), skill.maxLevel)
-  }));
+  return catalog.map((skill) => {
+    if (skill.name === RANDOM_SKILL_NAME) {
+      return { skillId: skill._id, level: randomInt(1, skill.maxLevel, random) };
+    }
+
+    const levelA = levelOf(parentA, skill);
+    const levelB = levelOf(parentB, skill);
+    const level = randomInt(Math.min(levelA, levelB), Math.max(levelA, levelB), random);
+    return { skillId: skill._id, level: Math.min(level, skill.maxLevel) };
+  });
 }
 
 // hair, skin, top, bottom : le style vient d'un des deux parents, et la couleur aussi, par un tirage
