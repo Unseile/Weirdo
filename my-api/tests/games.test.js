@@ -118,6 +118,15 @@ describe('GET /games/:id/candidates', function () {
     assert.deepEqual(idsOf(res), idsOfWeirdos(owner.weirdos.slice(1)));
   });
 
+  it('should not propose a retired weirdo', async function () {
+    const owner = await createPlayerWithGame('Owner');
+    await Weirdo.updateOne({ _id: owner.weirdos[0]._id }, { retired: true }).exec();
+
+    const res = await getCandidates().expect(200);
+
+    assert.deepEqual(idsOf(res), idsOfWeirdos(owner.weirdos.slice(1)));
+  });
+
   it('should propose again the weirdos of rooms that are over', async function () {
     const players = [];
     for (const status of ['finished', 'failed', 'declined', 'expired']) {

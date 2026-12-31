@@ -11,6 +11,7 @@ import { openMinigameRoom, sendToPlayer } from '../realtime/wsServer.js';
 import { BASE_WEIRDOS } from '../seed/baseWeirdos.js';
 
 import { DURATION_MS } from './minigame.js';
+import { recordMating } from './retirement.js';
 
 // Marge ajoutée à la durée du jeu avant l'expiration de la room, le temps d'enregistrer le résultat
 const END_MARGIN_MS = 30 * 1000;
@@ -195,6 +196,9 @@ async function createChild(roomId, minigame, session) {
     ],
     { session }
   );
+
+  // Maison de retraite : seul le weirdo du demandeur (créateur de la room) compte cet accouplement
+  await recordMating(parentA._id, session);
 
   if (child.isPerfect) {
     game.status = 'finished';

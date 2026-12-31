@@ -118,6 +118,21 @@ describe('POST /rooms', function () {
     assert.deepEqual(Object.keys(res.body.errors), ['otherWeirdoId']);
   });
 
+  it('should return 422 if my weirdo is retired', async function () {
+    await Weirdo.updateOne({ _id: me.weirdos[1]._id }, { retired: true }).exec();
+
+    const res = await postRoom().expect(422);
+    assert.deepEqual(Object.keys(res.body.errors), ['ownWeirdoId']);
+    assert.equal(await Room.countDocuments(), 0);
+  });
+
+  it('should return 422 if the other weirdo is retired', async function () {
+    await Weirdo.updateOne({ _id: other.weirdos[1]._id }, { retired: true }).exec();
+
+    const res = await postRoom().expect(422);
+    assert.deepEqual(Object.keys(res.body.errors), ['otherWeirdoId']);
+  });
+
   it('should return 409 if one of the players is already in a waiting or playing room', async function () {
     for (const status of ['waiting', 'playing']) {
       // Chaque joueur, dans chaque rôle. Les parents de ces rooms ne sont pas ceux de ma demande.

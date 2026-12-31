@@ -116,12 +116,31 @@ describe('GET /weirdos', function () {
     assert.equal(other.get('X-Total-Count'), '0');
   });
 
+  it('should filter by retired, and list retired weirdos by default', async function () {
+    const retired = await createWeirdo(myGame, { generation: 2 });
+    await Weirdo.updateOne({ _id: retired._id }, { retired: true }).exec();
+    // Un ancien weirdo, sans le champ retired : il compte comme « pas en retraite »
+    const old = await createWeirdo(myGame, { generation: 2 });
+    await Weirdo.collection.updateOne({ _id: old._id }, { $unset: { retired: '' } });
+
+    const all = await listMyWeirdos().expect(200);
+    assert.equal(all.get('X-Total-Count'), '6');
+
+    const retiredRes = await listMyWeirdos({ retired: 'true' }).expect(200);
+    assert.deepEqual(retiredRes.body.map((w) => w._id), [retired.id]);
+
+    const activeRes = await listMyWeirdos({ retired: 'false' }).expect(200);
+    assert.equal(activeRes.get('X-Total-Count'), '5');
+    assert.ok(activeRes.body.every((w) => w._id !== retired.id));
+  });
+
   it('should return 422 for invalid filters', async function () {
     const cases = [
       [{ gameId: 'abc' }, 'gameId'],
       [{ generation: '0' }, 'generation'],
       [{ generation: 'abc' }, 'generation'],
-      [{ isPerfect: 'oui' }, 'isPerfect']
+      [{ isPerfect: 'oui' }, 'isPerfect'],
+      [{ retired: 'oui' }, 'retired']
     ];
     for (const [query, field] of cases) {
       const res = await listMyWeirdos(query).expect(422).expect('Content-Type', /json/);
@@ -414,6 +433,26 @@ describe('DELETE /weirdos/:id', function () {
       message: 'A game in progress must keep at least 4 weirdos'
     });
     assert.equal(await Weirdo.countDocuments({ gameId: myGame._id }), 4);
+  });
+
+  it('should return 409 MIN_WEIRDOS when only 4 weirdos are not retired', async function () {
+    // 5 weirdos dont 1 en retraite : il n'en reste que 4 actifs
+    const [retired, active] = await Weirdo.find({ gameId: myGame._id }).limit(2).exec();
+    await Weirdo.updateOne({ _id: retired._id }, { retired: true }).exec();
+
+    const res = await deleteWeirdo(active.id).expect(409);
+
+    assert.equal(res.body.code, 'MIN_WEIRDOS');
+    assert.equal(await Weirdo.countDocuments({ gameId: myGame._id }), 5);
+  });
+
+  it('should delete a retired weirdo even when only 4 weirdos are not retired', async function () {
+    // 5 weirdos dont 1 en retraite : le supprimer laisse toujours les 4 actifs
+    await Weirdo.updateOne({ _id: extraWeirdo._id }, { retired: true }).exec();
+
+    await deleteWeirdo(extraWeirdo.id).expect(204);
+
+    assert.equal(await Weirdo.findById(extraWeirdo.id).exec(), null);
   });
 
   it('should allow going below 4 weirdos in a finished game', async function () {
