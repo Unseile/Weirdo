@@ -1,6 +1,6 @@
 import Room, { BUSY_ROOM_STATUSES } from '../models/room.js';
 
-import { sendToPlayer } from '../realtime/wsServer.js';
+import { closeMinigameRoom, sendToPlayer } from '../realtime/wsServer.js';
 
 // Temps entre deux vérifications : une room expire donc au plus tard environ 5 secondes après expiresAt
 const CHECK_INTERVAL_MS = 5 * 1000;
@@ -10,7 +10,7 @@ const CHECK_INTERVAL_MS = 5 * 1000;
 // - playing : les joueurs n'étaient pas prêts 30 secondes après l'acceptation.
 // Les joueurs et les weirdos sont alors libérés, car seules les rooms waiting et playing les bloquent.
 // filter limite la recherche, ex. { _id: roomId } ; sans filtre, toutes les rooms sont vérifiées.
-// Le mini-jeu devra repousser expiresAt quand il démarre, sinon la room expirerait pendant le jeu.
+// Un mini-jeu en cours n'est pas concerné : expiresAt est repoussé quand il démarre (matingService.js).
 export async function expireOverdueRooms(filter = {}) {
   const overdue = () => ({
     ...filter,
@@ -29,6 +29,7 @@ export async function expireOverdueRooms(filter = {}) {
     ).exec();
 
     if (room) {
+      closeMinigameRoom(room._id); // ne fait rien si le salon n'a jamais été ouvert (room waiting)
       sendToPlayer(room.creator, 'room:expired', room);
       sendToPlayer(room.guest, 'room:expired', room);
     }

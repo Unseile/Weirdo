@@ -11,6 +11,7 @@ import Weirdo from '../models/weirdo.js';
 
 import { sendToPlayer } from '../realtime/wsServer.js';
 
+import { startMating } from '../services/matingService.js';
 import { expireOverdueRooms } from '../services/roomExpiration.js';
 
 import { parsePagination } from '../utils/pagination.js';
@@ -119,6 +120,8 @@ router.put('/:id', authenticate, loadRoom, requireRoomParticipant, async functio
   }
 
   if (answer === 'accepted') {
+    // Avant room:accepted : le salon existe déjà quand les joueurs reçoivent le message
+    startMating(room);
     sendToPlayer(creator, 'room:accepted', room);
     sendToPlayer(guest, 'room:accepted', room);
   } else {

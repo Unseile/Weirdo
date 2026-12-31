@@ -9,13 +9,13 @@ export const READY_DELAY_MS = 30 * 1000;
 // Une room dans l'un de ces statuts « occupe » ses deux joueurs et verrouille ses deux weirdos (doc v3)
 export const BUSY_ROOM_STATUSES = ['waiting', 'playing'];
 
-// Résultat du mini-jeu de la balance (schéma MinigameResult de la doc v3)
+// Résultat du mini-jeu du cœur (schéma MinigameResult de la doc v3)
 const minigameSchema = new Schema(
   {
     startedAt: { type: Date, required: true },
     endedAt: { type: Date, required: true },
     result: { type: String, enum: ['success', 'failure'], required: true },
-    // Pourcentage du temps passé à l'équilibre
+    // Pourcentage du temps passé dans le cercle
     score: {
       type: Number,
       required: true,
