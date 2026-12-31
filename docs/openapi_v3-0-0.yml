@@ -4,7 +4,8 @@
 # par un commentaire '# [v3]' (chercher "[v3]" dans le fichier). '# [v3][À CONFIRMER]'
 # marque un choix fait par défaut, à valider en groupe :
 #   - classement réservé aux joueurs connectés (autre option : public, comme /skills) ;
-#   - tolérance 0.2, réussite à 65 %, dérive qui change toutes les 2 à 4 s.
+#   - réglages du mini-jeu (rayon 0.3, réussite à 65 %, dérive qui change toutes les 2 à 4 s),
+#     à ajuster après des essais sur téléphone.
 # Décidé en groupe : jeu de 20 secondes ; mini-jeu raté = pas d'enfant.
 
 # Structure du fichier : 'info' = titre et description générale de l'API ; 'paths' =
@@ -30,13 +31,12 @@ openapi: 3.0.3
 # et messages envoyés par le client (nouveau en v3, pour le mini-jeu).
 
 # [v3] Connexion WebSocket décrite pour WsMini (token dans un en-tête, canal player:<id>).
-# [v3][À CONFIRMER] Format des messages client → serveur (minigame:ready, minigame:input) : à
-# fixer avec WsMini (RPC ou canal) quand le mini-jeu sera codé.
+# [v3] Mini-jeu décrit pour les salons de WsMini : roomJoin, commandes ready, input et start.
 
 # [v3] La 'description' ci-dessous est un bloc de texte : on ne peut pas y mettre de
 # commentaires. Parties modifiées : premier paragraphe, nouvelle section « Nouveautés de la
 # v3.0.0 », « Déroulement d'un accouplement » (étapes 2 à 5 et les deux dernières phrases),
-# nouvelle section « Mini-jeu de la balance », tableau « Déconnexion et crash » (lignes
+# nouvelle section « Mini-jeu du cœur », tableau « Déconnexion et crash » (lignes
 # « pas là au moment de jouer », « se déconnecte pendant le jeu » et « WebSocket se coupe »),
 # section « Temps réel » (texte d'intro, nouveaux messages, tableau des messages client).
 # La ligne v2 « Le créateur crash après sa demande » est supprimée : le jeu demande
@@ -49,23 +49,25 @@ info:
   description: |
     API REST du jeu **Weirdos**. Chaque joueur a une partie en cours avec ses weirdos.
     Il propose des accouplements entre un de ses weirdos et celui d'un autre joueur ;
-    les deux joueurs jouent ensemble au **mini-jeu de la balance**, et s'ils réussissent,
+    les deux joueurs jouent ensemble au **mini-jeu du cœur**, et s'ils réussissent,
     l'enfant obtenu rejoint la partie du créateur. La partie se termine quand un weirdo
     parfait naît (toutes ses compétences au niveau maximum).
 
     ## Nouveautés de la v3.0.0
-    - **Mini-jeu de la balance** : après `accepted`, la room passe en `playing` (nouveau
-      statut) au lieu de créer l'enfant tout de suite. Les deux joueurs équilibrent une
-      balance avec l'inclinaison de leur téléphone. Réussi → `finished` et enfant créé ;
+    - **Mini-jeu du cœur** : après `accepted`, la room passe en `playing` (nouveau
+      statut) au lieu de créer l'enfant tout de suite. Les deux joueurs gardent un cœur
+      dans un cercle avec l'inclinaison de leur téléphone. Réussi → `finished` et enfant créé ;
       raté → `failed` (nouveau statut), pas d'enfant. Nouveau champ `minigame` dans `Room`.
-    - **WebSocket dans les deux sens** : le client envoie maintenant `minigame:ready` et
-      `minigame:input`. Nouveaux messages serveur `minigame:start`, `minigame:state`,
-      `room:failed` et `error`.
+    - **WebSocket dans les deux sens** : le client entre dans le salon du mini-jeu et y envoie
+      les commandes `ready` et `input`. Le serveur y envoie `start`, puis l'état du jeu.
+      Nouveau message `room:failed`.
     - **Verrouillage étendu** : un joueur ne peut être que dans une seule room `waiting`
       **ou `playing`**, et ses weirdos restent verrouillés pendant le jeu.
     - **Classement** : nouvelle route `GET /leaderboard`, les joueurs classés selon la
-      génération de leur meilleur weirdo parfait dans leur partie en cours (moins de
+      génération de leur meilleur weirdo parfait, toutes parties confondues (moins de
       générations = mieux).
+    - **Héritage avec hasard** : chaque compétence de l'enfant est tirée au hasard entre les
+      niveaux de ses parents, et le Charisme est complètement aléatoire.
 
     ## Nouveautés de la v2.0.0
     - **Expiration des demandes** : une room `waiting` expire après 3 minutes sans réponse
@@ -94,9 +96,9 @@ info:
        `expiresAt` = maintenant + 30 secondes, et **les deux** joueurs reçoivent
        `room:accepted`.
        (ou `declined` → l'autre participant reçoit `room:declined`, fin.)
-    3. Chaque joueur appuie sur « Prêt » dans l'app, qui envoie `minigame:ready` par
-       WebSocket. Quand les deux sont prêts, les deux reçoivent `minigame:start` et le
-       jeu dure 20 secondes (voir « Mini-jeu de la balance »).
+    3. Chaque joueur entre dans le salon du mini-jeu, puis appuie sur « Prêt » dans l'app, qui
+       envoie la commande `ready`. Quand les deux sont prêts, les deux reçoivent `start` et,
+       après 3 secondes de compte à rebours, le jeu dure 20 secondes (voir « Mini-jeu du cœur »).
     4. À la fin du jeu, le serveur calcule le score :
        - réussi → il crée l'enfant dans la partie du créateur, la room passe en
          `finished` et les deux joueurs reçoivent `room:finished` ;
@@ -107,18 +109,24 @@ info:
     Un joueur ne peut être que dans une seule room `waiting` ou `playing` à la fois.
     Un weirdo est **verrouillé** tant qu'il est parent dans une room `waiting` ou `playing`.
 
-    ## Mini-jeu de la balance
-    Les deux joueurs tiennent leur téléphone à plat. La balance démarre déséquilibrée.
+    ## Mini-jeu du cœur
+    Les deux joueurs voient la même chose : un cœur et un cercle. Ils doivent garder le cœur dans
+    le cercle, mais chacun ne contrôle qu'une direction. Le cœur démarre hors du cercle.
+    - Le cœur a une position `x` et `y`, chacune entre `-1` et `1`. Le centre du cercle est `(0, 0)`.
     - Chaque joueur envoie son inclinaison `tilt`, normalisée entre `-1` et `1` :
-      penché **en avant** (`> 0`) = alourdit la balance, penché **en arrière** (`< 0`) = l'allège.
-    - Une **dérive** alourdit lentement et en continu un côté, et change de sens toutes
-      les 2 à 4 secondes (au hasard).
-    - `balance` va de `-1` à `1` ; `0` = équilibrée.
-    - Le jeu est **réussi** si `|balance| < 0.2` pendant au moins 65 % des 20 secondes
-      (soit 13 secondes).
-      `score` = pourcentage du temps passé à l'équilibre (0 à 100).
 
-    Le serveur fait autorité : il calcule la balance et la dérive, et envoie l'état aux
+    | Joueur   | Contrôle | `tilt` < 0        | `tilt` > 0       |
+    |----------|----------|-------------------|------------------|
+    | créateur | `x`      | penché à gauche   | penché à droite  |
+    | invité   | `y`      | penché en arrière | penché en avant  |
+
+    - Une **dérive** pousse le cœur en continu, et change de direction toutes les 2 à 4 secondes
+      (au hasard). Un téléphone bien incliné est toujours plus fort que la dérive.
+    - Le cœur est dans le cercle si sa distance au centre, `√(x² + y²)`, ne dépasse pas `0.3`.
+    - `score` = pourcentage du temps passé dans le cercle (entier de 0 à 100). Le jeu est
+      **réussi** à partir de 65 (soit environ 13 secondes sur 20).
+
+    Le serveur fait autorité : il calcule la position et la dérive, et envoie l'état aux
     deux joueurs. Les apps n'envoient que leurs entrées et affichent l'état reçu.
     Seul le résultat final est enregistré en base (champ `minigame` de la room).
 
@@ -130,10 +138,11 @@ info:
     | Situation | Ce qui se passe |
     |-----------|-----------------|
     | L'invité ne répond pas (appareil éteint, crash, app fermée) | La room expire après 3 minutes : statut `expired`, les deux weirdos sont déverrouillés et les deux joueurs peuvent refaire une demande. |
-    | Un joueur n'est pas là au moment de jouer (créateur hors ligne, pas de « Prêt ») | Le jeu demande les deux joueurs. Si les deux n'ont pas envoyé `minigame:ready` dans les 30 secondes après `accepted`, la room passe en `expired`. |
-    | Un joueur se déconnecte pendant le jeu | Le jeu continue jusqu'au bout : son inclinaison compte comme `0`. Le résultat est enregistré normalement. |
+    | Un joueur n'est pas là au moment de jouer (créateur hors ligne, pas de « Prêt ») | Le jeu demande les deux joueurs. Si les deux n'ont pas envoyé `ready` dans les 30 secondes après `accepted`, la room passe en `expired`. Un joueur qui se déconnecte avant le début n'est plus prêt : il doit renvoyer `ready`. |
+    | Un joueur se déconnecte pendant le jeu | Le jeu continue jusqu'au bout : son inclinaison compte comme `0`. Il peut revenir avec `roomJoin`, sans renvoyer `ready`. Le résultat est enregistré normalement. |
     | Le créateur ne veut plus attendre | Il annule avec `PUT /rooms/{id}` → `declined`, sans attendre l'expiration. |
     | La réponse au `PUT` est perdue (réseau coupé) | L'app relit `GET /rooms/{id}` : si la room est `finished`, l'accouplement a bien eu lieu. |
+    | Le serveur redémarre pendant la phase de jeu | Le salon est perdu (`roomJoin` échoue avec `Room not found`). La room passe en `expired` une fois `expiresAt` dépassé. |
     | Le WebSocket se coupe | À la reconnexion, l'app se resynchronise avec `GET /rooms?status=waiting`, `GET /rooms?status=playing` et `GET /games/{id}`. |
 
     Le serveur envoie un *ping* WebSocket toutes les 30 secondes et ferme les connexions qui
@@ -157,29 +166,45 @@ info:
     Les actions sur les ressources passent toujours par l'API REST : le client n'envoie par
     WebSocket que les messages du mini-jeu.
 
-    **Messages envoyés par le serveur :**
+    **Messages envoyés par le serveur, dans le canal `player:<id>` :**
 
     | type              | envoyé à            | déclenché par                      | payload |
     |-------------------|---------------------|------------------------------------|---------|
     | `room:invitation` | invité              | `POST /rooms`                      | `Room`  |
     | `room:accepted`   | créateur et invité  | `PUT /rooms/{id}` → `accepted`   | `Room` (statut `playing`) |
-    | `minigame:start`  | créateur et invité  | les deux joueurs ont envoyé `minigame:ready` | `MinigameStartEvent` |
-    | `minigame:state`  | créateur et invité  | pendant le jeu, environ 20 fois par seconde | `MinigameStateEvent` |
     | `room:finished`   | créateur et invité  | fin du mini-jeu, réussi            | `RoomFinishedEvent` |
     | `room:failed`     | créateur et invité  | fin du mini-jeu, raté              | `Room`  |
     | `room:declined`   | l'autre participant | `PUT /rooms/{id}` → `declined`   | `Room`  |
     | `room:expired`    | créateur et invité  | expiration (`expiresAt` dépassé)   | `Room`  |
-    | `error`           | l'émetteur          | message client invalide (JSON mal formé, room inconnue, pas participant…) | `Error` |
 
-    **Messages envoyés par le client (nouveau en v3) :**
+    ### Salon du mini-jeu (nouveau en v3)
+    Le serveur ouvre un salon WsMini quand l'invité accepte, et le ferme à la fin du jeu ou à
+    l'expiration. Son nom est l'`_id` de la room. L'app doit utiliser `WSClientRoom` (même paquet
+    que `WSClient`, dont il a toutes les fonctions) :
 
-    | type             | quand                                   | payload |
-    |------------------|-----------------------------------------|---------|
-    | `minigame:ready` | le joueur appuie sur « Prêt » (room `playing`) | `{ "roomId": "<ObjectId>" }` |
-    | `minigame:input` | pendant le jeu, au plus 20 fois par seconde | `MinigameInput` |
+    ```js
+    const salon = await wsClient.roomJoin(roomId);
+    salon.onCmd("start", (start) => { /* MinigameStartEvent */ });
+    salon.onMessage((state) => { /* MinigameStateEvent */ });
+    salon.sendCmd("ready");
+    salon.sendCmd("input", { tilt: 0.35 });
+    ```
 
-    Le serveur ignore les `minigame:input` d'un joueur qui ne participe pas à la room ou
-    envoyés hors du jeu, et ramène `tilt` dans `[-1, 1]` s'il en sort.
+    | Message | Sens | Quand | Contenu |
+    |---------|------|-------|---------|
+    | commande `ready` | client → serveur | le joueur appuie sur « Prêt » | aucun |
+    | commande `input` | client → serveur | dès `start`, au plus 20 fois par seconde | `MinigameInput` |
+    | commande `start` | serveur → les deux joueurs | les deux joueurs sont prêts | `MinigameStartEvent` |
+    | état du jeu      | serveur → les deux joueurs | dès `start`, environ 20 fois par seconde | `MinigameStateEvent` |
+
+    Le résultat arrive ensuite dans le canal `player:<id>`, avec `room:finished` ou `room:failed`.
+
+    Le serveur ignore un `input` envoyé avant `start` ou dont `tilt` n'est pas un nombre, et ramène
+    `tilt` dans `[-1, 1]` s'il en sort.
+
+    **Erreurs :** si l'entrée est refusée, la promesse de `roomJoin` est rejetée avec le message
+    `Room join aborted` (le joueur ne participe pas à la room) ou `Room not found` (salon pas encore
+    ouvert ou déjà fermé). Un client ne peut pas créer de salon.
 
     Sur iOS, le clic sur « Prêt » sert aussi à appeler
     `DeviceOrientationEvent.requestPermission()`.
@@ -540,18 +565,20 @@ paths:
       summary: Accepter, refuser ou annuler une demande
       # [v3] Description modifiée : 'accepted' lance le mini-jeu (room → 'playing') au lieu
       # de créer l'enfant ; l'enfant est créé à la fin du mini-jeu s'il est réussi.
-      # Les règles de création de l'enfant ne changent pas. Paragraphes modifiés : la liste
+      # Compétences de l'enfant : tirage au hasard au lieu de la moyenne. Paragraphes modifiés : la liste
       # du début, nouveau « Fin du mini-jeu », « Création de l'enfant » (première phrase),
       # la transaction (phrase « hors ligne » retirée) et « Temps réel ».
       description: |
         - `accepted` : accepter. Invité uniquement. La room passe en `playing`,
-          `expiresAt` = maintenant + 30 secondes, et le mini-jeu de la balance commence
+          `expiresAt` = maintenant + 30 secondes, et le mini-jeu du cœur commence
           quand les deux joueurs sont prêts (voir la description générale).
         - `declined` : refuser (invité) ou annuler (créateur). Seulement depuis `waiting` :
           une room `playing` ne peut plus être annulée.
 
         La room doit être `waiting` et `expiresAt` ne doit pas être dépassé
         (sinon elle passe en `expired` et la réponse est `409`).
+
+        **Début du mini-jeu :** `expiresAt` est repoussé après la fin du jeu.
 
         **Fin du mini-jeu :** le résultat est enregistré dans `minigame`.
         Raté → la room passe en `failed`, pas d'enfant, les weirdos sont déverrouillés.
@@ -560,8 +587,9 @@ paths:
         - `playerId` et `gameId` : le créateur et sa partie `in_game` ;
         - `parents` : les deux weirdos ; `generation` : la plus grande des parents + 1 ;
         - `name` : `"Enfant de <parent 1> et <parent 2>"`, modifiable ensuite avec `PUT /weirdos/{id}` ;
-        - compétences : pour chaque compétence, moyenne des niveaux des deux parents,
-          arrondie à l'entier supérieur, sans dépasser `maxLevel` ;
+        - compétences : pour chaque compétence, niveau au hasard entre ceux des deux parents,
+          bornes comprises (ex. 3 et 5 → 3, 4 ou 5), sans dépasser `maxLevel`. Exception : le
+          Charisme est tiré au hasard entre 1 et `maxLevel`, sans tenir compte des parents ;
         - `hair`, `skin`, `top`, `bottom` : le style vient d'un des deux parents (au hasard),
           et la couleur aussi, par un tirage séparé (le style peut venir du parent 1
           et la couleur du parent 2) ;
@@ -575,7 +603,7 @@ paths:
         en `finished`, soit rien ne change.
 
         **Temps réel :** `accepted` → les deux joueurs reçoivent `room:accepted`, puis
-        `minigame:start` et `minigame:state` pendant le jeu ; à la fin, `room:finished`
+        `start` et l'état du jeu dans le salon du mini-jeu ; à la fin, `room:finished`
         (le créateur s'en sert pour afficher l'enfant et, si `gameFinished`, le message de fin)
         ou `room:failed` ; `declined` → l'autre participant reçoit `room:declined`.
       requestBody:
@@ -875,13 +903,12 @@ paths:
       summary: Classement des joueurs (moins de générations = meilleur)
       # [v3] Pas de 'security: []' : la route demande un JWT comme les autres (décidé en groupe).
       description: |
-        Classe les joueurs selon la génération de leur **meilleur weirdo parfait**, dans leur
-        **partie en cours** (`in_game`) uniquement : moins de générations = meilleur rang. Seuls
-        les joueurs qui ont au moins un weirdo parfait dans leur partie en cours apparaissent ;
-        un joueur dont la partie est terminée sort du classement.
+        Classe les joueurs selon la génération de leur **meilleur weirdo parfait**, toutes
+        parties confondues (en cours et terminées) : moins de générations = meilleur rang. Seuls
+        les joueurs qui ont au moins un weirdo parfait apparaissent, une seule fois chacun.
 
         Agrégation MongoDB sur la collection weirdos :
-        1. `$match` : `isPerfect: true` et `gameId` parmi les parties `in_game` ;
+        1. `$match` : `isPerfect: true` ;
         2. `$sort` : `generation` croissante, puis `createdAt` croissante ;
         3. `$group` par `playerId`, en gardant le premier weirdo (le meilleur) ;
         4. `$lookup` vers players pour le pseudo ;
@@ -1232,18 +1259,17 @@ components:
           type: integer
           minimum: 0
           maximum: 100
-          description: Pourcentage du temps passé à l'équilibre (`|balance| < 0.2`)
+          description: Pourcentage du temps passé dans le cercle. Réussi à partir de 65
           example: 82
     # [v3] Nouveaux schémas : messages WebSocket du mini-jeu (pas des réponses HTTP), décrits
     # ici comme RoomFinishedEvent.
     # [v3] Durée du jeu : 20 s (décidé en groupe).
-    # [v3][À CONFIRMER] Réglages : tolérance 0.2, réussite à 65 %, dérive toutes les 2 à 4 s.
+    # [v3][À CONFIRMER] Réglages à ajuster après des essais sur téléphone : rayon 0.3, réussite
+    # à 65 %, dérive toutes les 2 à 4 s (voir my-api/services/minigame.js).
     MinigameStartEvent:
-      description: "Payload de `minigame:start` (serveur → client)"
+      description: "Contenu de la commande `start` (serveur → client, dans le salon)"
       type: object
       properties:
-        roomId:
-          $ref: '#/components/schemas/ObjectId'
         startsAt:
           type: string
           format: date-time
@@ -1251,56 +1277,70 @@ components:
         durationMs:
           type: integer
           example: 20000
-        tolerance:
+        radius:
           type: number
-          description: "La balance est considérée équilibrée si `|balance|` est en dessous"
-          example: 0.2
-        initialBalance:
+          description: Rayon du cercle, dans la même unité que `x` et `y`
+          example: 0.3
+        x:
           type: number
           minimum: -1
           maximum: 1
-          description: Balance au départ (déséquilibrée)
-          example: 0.6
+          description: Position du cœur au départ (hors du cercle)
+          example: 0.36
+        y:
+          type: number
+          minimum: -1
+          maximum: 1
+          example: -0.48
     MinigameStateEvent:
-      description: "Payload de `minigame:state` (serveur → client), environ 20 fois par seconde"
+      description: "État du jeu (serveur → client, dans le salon), environ 20 fois par seconde"
       type: object
       properties:
-        roomId:
-          $ref: '#/components/schemas/ObjectId'
         t:
           type: integer
-          description: Temps écoulé depuis le début du jeu, en millisecondes
+          description: Temps écoulé depuis le début du jeu, en millisecondes (`0` pendant le compte à rebours)
           example: 12450
-        balance:
+        x:
           type: number
           minimum: -1
           maximum: 1
-          description: "`0` = équilibrée"
+          description: "Position du cœur : `-1` = gauche, `1` = droite, `0` = centre"
           example: -0.12
-        driftDirection:
+        y:
+          type: number
+          minimum: -1
+          maximum: 1
+          description: "Position du cœur : `-1` = arrière, `1` = avant, `0` = centre"
+          example: 0.08
+        drift:
+          type: object
+          description: Direction actuelle de la dérive (un point du cercle de rayon 1)
+          properties:
+            x:
+              type: number
+              minimum: -1
+              maximum: 1
+              example: 0.6
+            y:
+              type: number
+              minimum: -1
+              maximum: 1
+              example: -0.8
+        insideMs:
           type: integer
-          enum:
-            - -1
-            - 1
-          description: Sens actuel de la dérive (change toutes les 2 à 4 secondes)
-        balancedMs:
-          type: integer
-          description: Temps passé à l'équilibre depuis le début, en millisecondes
+          description: Temps passé dans le cercle depuis le début, en millisecondes
           example: 9800
     MinigameInput:
-      description: "Payload de `minigame:input` (client → serveur)"
+      description: "Contenu de la commande `input` (client → serveur, dans le salon)"
       type: object
       required:
-        - roomId
         - tilt
       properties:
-        roomId:
-          $ref: '#/components/schemas/ObjectId'
         tilt:
           type: number
           minimum: -1
           maximum: 1
-          description: "Inclinaison normalisée : `> 0` = penché en avant (alourdit), `< 0` = en arrière (allège)"
+          description: "Inclinaison normalisée. Créateur : gauche (`< 0`) / droite (`> 0`). Invité : arrière (`< 0`) / avant (`> 0`)"
           example: 0.35
     # [v3] Nouveau schéma : une ligne du classement (GET /leaderboard)
     LeaderboardEntry:
@@ -1376,11 +1416,11 @@ components:
         createdAt:
           type: string
           format: date-time
-        # [v3] Description complétée : 'expiresAt' est repoussé à l'acceptation
+        # [v3] Description complétée : 'expiresAt' est repoussé à l'acceptation, puis au début du jeu
         expiresAt:
           type: string
           format: date-time
-          description: "Date limite pour accepter ou refuser (`createdAt` + 3 minutes). Après `accepted` : date limite pour que les deux joueurs soient prêts (acceptation + 30 secondes)"
+          description: "Date limite pour accepter ou refuser (`createdAt` + 3 minutes). Après `accepted` : date limite pour que les deux joueurs soient prêts (acceptation + 30 secondes), puis repoussée après la fin du jeu quand il démarre"
         finishedAt:
           type: string
           format: date-time
