@@ -49,7 +49,7 @@ npm run dev
 
 - API déployée sur **Render** : `https://weirdo-14wu.onrender.com`
 - Base de données sur **MongoDB Atlas** (MongoDB 8.0)
-- La variable `MONGODB_URI` est déjà définie dans les variables d'environnement de Render.
+- La variable `DATABASE_URL` est déjà définie dans les variables d'environnement de Render.
 - Documentation de l'API : `https://weirdo-14wu.onrender.com/api-docs`
 
 ### Créer le premier administrateur
@@ -84,10 +84,10 @@ npm run admin:create
 - **Swagger (swagger-ui-express)** : documentation interactive de l'API
 
 ### Authentification et sécurité
-- à définir
+JWT et bcrypt
 
 ### Temps réel
-- à définir
+WsMini (WebSocket, chemin /ws)
 
 ### Outils de développement et de test
 - **Postman** : test manuel des routes de l'API
