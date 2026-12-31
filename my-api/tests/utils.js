@@ -32,3 +32,13 @@ export function generateValidJwt(player) {
     expiresIn: '7d'
   });
 }
+
+// Lance un MongoDB temporaire en replica set, nécessaire pour tester les transactions, et renvoie son
+// adresse et une fonction pour l'arrêter. Le premier lancement télécharge MongoDB (une seule fois).
+// C'est le seul endroit à changer si on configure plutôt notre MongoDB local en replica set.
+export async function startReplicaSet() {
+  // Importé ici : les tests qui n'en ont pas besoin ne le chargent pas
+  const { MongoMemoryReplSet } = await import('mongodb-memory-server');
+  const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  return { url: replSet.getUri('weirdo-replica-test'), stop: () => replSet.stop() };
+}

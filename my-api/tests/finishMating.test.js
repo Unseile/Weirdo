@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
-import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { WSClient } from 'wsmini/client';
 
@@ -15,21 +14,20 @@ import Weirdo from '../models/weirdo.js';
 import { startRealtime, stopRealtime } from '../realtime/wsServer.js';
 import { startGame } from '../services/gameService.js';
 import { finishMating } from '../services/matingService.js';
-import { cleanUpDatabase, generateValidJwt } from './utils.js';
+import { cleanUpDatabase, generateValidJwt, startReplicaSet } from './utils.js';
 
 // finishMating utilise une transaction, que MongoDB refuse hors d'un replica set. Ce fichier lance donc
-// son propre MongoDB temporaire (mongodb-memory-server), sans toucher à celui de la machine.
-// Le premier lancement est plus long : MongoDB est téléchargé une fois.
+// son propre MongoDB temporaire (startReplicaSet), sans toucher à celui de la machine.
 // Il n'importe pas app.js, qui se connecterait à la base de .env-test.
 
 const MINIGAME = { startedAt: new Date(), endedAt: new Date(), result: 'success', score: 80 };
 
 describe('finishMating', function () {
-  let replSet, creator, guest, room;
+  let database, creator, guest, room;
 
   before(async function () {
-    replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    await mongoose.connect(replSet.getUri('weirdo-mating-test'));
+    database = await startReplicaSet();
+    await mongoose.connect(database.url);
     // Crée les collections et les index avant les tests, comme dans app.js
     await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
   });
@@ -48,7 +46,7 @@ describe('finishMating', function () {
 
   after(async function () {
     await mongoose.disconnect();
-    await replSet?.stop();
+    await database?.stop();
   });
 
   async function createPlayerWithGame(pseudo) {
