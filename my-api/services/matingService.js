@@ -5,9 +5,15 @@ import Room from '../models/room.js';
 import Skill from '../models/skill.js';
 import Weirdo from '../models/weirdo.js';
 
-import { sendToPlayer } from '../realtime/wsServer.js';
+import { COUNTDOWN_MS } from '../realtime/minigameRoom.js';
+import { openMinigameRoom, sendToPlayer } from '../realtime/wsServer.js';
 
 import { BASE_WEIRDOS } from '../seed/baseWeirdos.js';
+
+import { DURATION_MS } from './minigame.js';
+
+// Marge ajoutée à la durée du jeu avant l'expiration de la room, le temps d'enregistrer le résultat
+const END_MARGIN_MS = 30 * 1000;
 
 // Longueur maximale du nom d'un weirdo (limite du modèle Weirdo)
 const MAX_NAME_LENGTH = 30;
@@ -81,6 +87,47 @@ export function childDesign(designA, designB, random = Math.random) {
   design.accessory = { style: pick(ACCESSORY_STYLES, random), color: randomColor(random) };
 
   return design;
+}
+
+// ---------- Mini-jeu ----------
+
+// Ouvre le salon du mini-jeu d'une room qui vient d'être acceptée (statut playing), et le relie à la base.
+export function startMating(room) {
+  return openMinigameRoom(room._id, {
+    creatorId: room.creator,
+    guestId: room.guest,
+    onStart: () => postponeExpiration(room._id),
+    onEnd: (minigame) =>
+      minigame.result === 'success' ? finishMating(room._id, minigame) : failMating(room._id, minigame)
+  });
+}
+
+// Quand le jeu démarre, repousse expiresAt après la fin du jeu : sinon la room expirerait en pleine partie.
+// Renvoie false si la room n'est plus playing ou si son délai de 30 secondes est déjà dépassé.
+async function postponeExpiration(roomId) {
+  const now = Date.now();
+  const room = await Room.findOneAndUpdate(
+    { _id: roomId, status: 'playing', expiresAt: { $gt: new Date(now) } },
+    { expiresAt: new Date(now + COUNTDOWN_MS + DURATION_MS + END_MARGIN_MS) }
+  ).exec();
+  return room !== null;
+}
+
+// Mini-jeu raté : pas d'enfant, la room passe en failed (ce qui libère joueurs et weirdos) et les deux
+// joueurs reçoivent room:failed. Renvoie la room, ou null si elle n'est plus playing.
+async function failMating(roomId, minigame) {
+  const room = await Room.findOneAndUpdate(
+    { _id: roomId, status: 'playing' },
+    { status: 'failed', minigame },
+    { returnDocument: 'after', runValidators: true }
+  ).exec();
+
+  if (room) {
+    sendToPlayer(room.creator, 'room:failed', room);
+    sendToPlayer(room.guest, 'room:failed', room);
+  }
+
+  return room;
 }
 
 // ---------- Fin d'un mini-jeu réussi ----------
