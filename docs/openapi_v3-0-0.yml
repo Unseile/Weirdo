@@ -41,6 +41,8 @@ openapi: 3.0.3
 # section « Temps réel » (texte d'intro, nouveaux messages, tableau des messages client).
 # La ligne v2 « Le créateur crash après sa demande » est supprimée : le jeu demande
 # maintenant les deux joueurs.
+# Maison de retraite : nouvelle ligne dans « Nouveautés de la v3.0.0 » et nouvelle section
+# « Maison de retraite » après « Déroulement d'un accouplement ».
 info:
   title: Weirdos API
   # [v3] 2.0.0 → 3.0.0 : changement cassant pour l'app (nouveaux statuts de room, l'enfant
@@ -68,6 +70,9 @@ info:
       générations = mieux).
     - **Héritage avec hasard** : chaque compétence de l'enfant est tirée au hasard entre les
       niveaux de ses parents, et le Charisme est complètement aléatoire.
+    - **Maison de retraite** : après 2 accouplements réussis, un weirdo part en retraite
+      (nouveaux champs `matingCount` et `retired` dans `Weirdo`, nouveau filtre `retired`
+      sur `GET /weirdos`). Il reste dans l'inventaire mais ne peut plus s'accoupler.
 
     ## Nouveautés de la v2.0.0
     - **Expiration des demandes** : une room `waiting` expire après 3 minutes sans réponse
@@ -108,6 +113,15 @@ info:
 
     Un joueur ne peut être que dans une seule room `waiting` ou `playing` à la fois.
     Un weirdo est **verrouillé** tant qu'il est parent dans une room `waiting` ou `playing`.
+
+    ## Maison de retraite
+    - Un accouplement compte seulement s'il réussit (l'enfant naît), et seulement pour le
+      weirdo du créateur de la room (`weirdoParents[0]`). Le compteur est `matingCount`.
+    - Après **2 accouplements**, le weirdo passe en `retired: true`.
+    - Un weirdo en retraite reste dans l'inventaire : on peut le voir, le renommer et le
+      supprimer. Mais il n'est plus proposé comme partenaire (`GET /games/{id}/candidates`)
+      et il est refusé dans `POST /rooms` (`422`).
+    - Il ne compte pas dans le minimum de 4 weirdos d'une partie en cours (`DELETE /weirdos/{id}`).
 
     ## Mini-jeu du cœur
     Les deux joueurs voient la même chose : un cœur et un cercle. Ils doivent garder le cœur dans
@@ -417,7 +431,8 @@ paths:
         - Games
       summary: Proposer jusqu'à 10 partenaires possibles, au hasard
       # [v3] Dernière condition : « room `waiting` » → « room `waiting` ou `playing` »
-      description: "Weirdos d'autres joueurs, tirés au hasard avec l'étape d'agrégation `$sample`.\nSeuls sont proposés les weirdos :\n- dont le propriétaire a une partie `in_game` ;\n- qui ne sont pas verrouillés ;\n- dont le propriétaire n'est pas déjà dans une room `waiting` ou `playing`.\n"
+      # [v3] Nouvelle condition : le weirdo n'est pas en maison de retraite
+      description: "Weirdos d'autres joueurs, tirés au hasard avec l'étape d'agrégation `$sample`.\nSeuls sont proposés les weirdos :\n- dont le propriétaire a une partie `in_game` ;\n- qui ne sont pas verrouillés ;\n- dont le propriétaire n'est pas déjà dans une room `waiting` ou `playing` ;\n- qui ne sont pas en maison de retraite (`retired: true`).\n"
       responses:
         '200':
           description: 0 à 10 weirdos
@@ -445,6 +460,7 @@ paths:
       tags:
         - Rooms
       summary: Proposer un accouplement à un autre joueur
+      # [v3] Nouveau paragraphe : un weirdo en maison de retraite est refusé
       description: |
         Crée une room `waiting`. Le serveur enregistre `creator` = moi,
         `guest` = propriétaire de `otherWeirdoId`,
@@ -456,6 +472,8 @@ paths:
 
         Les deux weirdos doivent être dans une partie `in_game` : un weirdo d'une partie
         terminée est refusé (`422`), même si son propriétaire a une autre partie en cours.
+
+        Un weirdo en maison de retraite (`retired: true`) est refusé (`422`).
 
         **Temps réel :** l'invité reçoit `room:invitation`.
       requestBody:
@@ -491,7 +509,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           # [v3] « l'autre joueur n'a pas de partie `in_game` » → chaque weirdo doit être dans une partie en cours
-          description: "Champ manquant ou ID mal formé ; weirdo inexistant ; `otherWeirdoId` m'appartient ;\nun des deux weirdos n'est pas dans une partie `in_game`.\n"
+          # [v3] Nouveau cas : un des deux weirdos est en maison de retraite
+          description: "Champ manquant ou ID mal formé ; weirdo inexistant ; `otherWeirdoId` m'appartient ;\nun des deux weirdos n'est pas dans une partie `in_game` ; un des deux weirdos est\nen maison de retraite.\n"
           content:
             application/json:
               schema:
@@ -663,6 +682,12 @@ paths:
           in: query
           schema:
             type: boolean
+        # [v3] Nouveau filtre : maison de retraite
+        - name: retired
+          in: query
+          description: Sans ce filtre, les weirdos en maison de retraite sont listés avec les autres.
+          schema:
+            type: boolean
       responses:
         '200':
           description: Liste paginée de mes weirdos
@@ -730,13 +755,15 @@ paths:
         - Weirdos
       summary: Supprimer un weirdo (propriétaire uniquement)
       # [v3] Dernière limite : « room `waiting` » → « room `waiting` ou `playing` »
+      # [v3] Limite des 4 weirdos : seuls les weirdos pas en maison de retraite comptent
       description: |
         Seul le propriétaire peut supprimer ses weirdos, un admin ne peut pas supprimer ceux
         des autres joueurs. Limites :
         - un weirdo **parfait** (`isPerfect: true`) ne peut jamais être supprimé :
           c'est le résultat final d'une partie ;
-        - une partie `in_game` garde **au moins 4 weirdos** (autant qu'au départ) :
-          impossible de supprimer un weirdo si sa partie n'en a plus que 4 ;
+        - une partie `in_game` garde **au moins 4 weirdos** pas en maison de retraite
+          (autant qu'au départ) : impossible de supprimer un de ces weirdos si sa partie n'en a
+          plus que 4. Un weirdo en retraite peut toujours être supprimé ;
         - un weirdo **verrouillé** (parent dans une room `waiting` ou `playing`) ne peut pas être supprimé.
 
         Le champ `code` de l'erreur `409` indique la limite atteinte, pour que l'app
@@ -756,10 +783,11 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           # [v3] WEIRDO_LOCKED : « room `waiting` » → « room `waiting` ou `playing` »
+          # [v3] MIN_WEIRDOS : seuls les weirdos pas en maison de retraite comptent
           description: |
             Suppression interdite :
             - `WEIRDO_PERFECT` : le weirdo est parfait ;
-            - `MIN_WEIRDOS` : sa partie `in_game` n'a plus que 4 weirdos ;
+            - `MIN_WEIRDOS` : sa partie `in_game` n'a plus que 4 weirdos pas en maison de retraite ;
             - `WEIRDO_LOCKED` : le weirdo est parent dans une room `waiting` ou `playing`.
           content:
             application/json:
@@ -1222,6 +1250,17 @@ components:
             $ref: '#/components/schemas/WeirdoSkill'
           readOnly: true
         isPerfect:
+          type: boolean
+          readOnly: true
+        # [v3] Nouveaux champs : maison de retraite
+        matingCount:
+          description: Nombre d'accouplements réussis en tant que weirdo du créateur de la room
+          type: integer
+          minimum: 0
+          readOnly: true
+          example: 1
+        retired:
+          description: "`true` après 2 accouplements réussis : le weirdo ne peut plus s'accoupler"
           type: boolean
           readOnly: true
         createdAt:
