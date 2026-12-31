@@ -73,6 +73,7 @@ router.post('/', authenticate, async function (req, res) {
     throw validationError({ otherWeirdoId: 'otherWeirdoId must belong to another player' });
   }
   await checkGamesInProgress(ownWeirdo, otherWeirdo);
+  checkNotRetired(ownWeirdo, otherWeirdo);
 
   // Sans attendre le minuteur : une room dépassée ne doit pas bloquer cette demande
   const players = [creator, guest];
@@ -174,6 +175,21 @@ async function checkGamesInProgress(ownWeirdo, otherWeirdo) {
   }
   if (!otherGame) {
     errors.otherWeirdoId = 'otherWeirdoId must be in a game in progress';
+  }
+  if (Object.keys(errors).length > 0) {
+    throw validationError(errors);
+  }
+}
+
+// Un weirdo en maison de retraite ne peut plus s'accoupler, sinon 422 (comme les autres weirdos qui
+// ne conviennent pas). La retraite est définitive : ce n'est pas un 409 « occupé pour le moment ».
+function checkNotRetired(ownWeirdo, otherWeirdo) {
+  const errors = {};
+  if (ownWeirdo.retired) {
+    errors.ownWeirdoId = 'ownWeirdoId is retired';
+  }
+  if (otherWeirdo.retired) {
+    errors.otherWeirdoId = 'otherWeirdoId is retired';
   }
   if (Object.keys(errors).length > 0) {
     throw validationError(errors);

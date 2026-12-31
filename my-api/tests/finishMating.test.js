@@ -96,6 +96,40 @@ describe('finishMating', function () {
     assert.equal(await countChildren(), 1);
   });
 
+  it('should count the mating only for the weirdo of the creator', async function () {
+    await finishMating(room._id, MINIGAME);
+
+    const creatorWeirdo = await Weirdo.findById(creator.weirdos[0]._id).exec();
+    const guestWeirdo = await Weirdo.findById(guest.weirdos[1]._id).exec();
+    assert.equal(creatorWeirdo.matingCount, 1);
+    assert.equal(creatorWeirdo.retired, false);
+    assert.equal(guestWeirdo.matingCount, 0);
+  });
+
+  it('should retire the weirdo of the creator after its second mating', async function () {
+    await finishMating(room._id, MINIGAME);
+    // Deuxième accouplement du même weirdo du créateur, avec un autre weirdo de l'invité
+    const secondRoom = await Room.create({
+      creator: creator.player._id,
+      guest: guest.player._id,
+      weirdoParents: [creator.weirdos[0]._id, guest.weirdos[2]._id],
+      status: 'playing'
+    });
+    await finishMating(secondRoom._id, MINIGAME);
+
+    const creatorWeirdo = await Weirdo.findById(creator.weirdos[0]._id).exec();
+    assert.equal(creatorWeirdo.matingCount, 2);
+    assert.equal(creatorWeirdo.retired, true);
+  });
+
+  it('should not count the mating when the mating fails', async function () {
+    // Même scénario que « change nothing when the last step fails » : la transaction annule tout
+    await assert.rejects(finishMating(room._id, { ...MINIGAME, score: 500 }), { name: 'ValidationError' });
+
+    const creatorWeirdo = await Weirdo.findById(creator.weirdos[0]._id).exec();
+    assert.equal(creatorWeirdo.matingCount, 0);
+  });
+
   it('should keep the game in progress when the child is not perfect', async function () {
     // Bloop et Zorblat : Créativité à 1 chez les deux, l'enfant ne peut pas être parfait
     const { gameFinished } = await finishMating(room._id, MINIGAME);

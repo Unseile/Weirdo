@@ -14,7 +14,8 @@ const router = express.Router();
 // Les documents sont envoyés tels quels (avec _id et __v), comme pour les skills.
 // skillId n'est pas peuplé : la doc annonce un simple id (schéma WeirdoSkill).
 
-// Lister MES weirdos (paginé), avec les filtres optionnels gameId, generation et isPerfect
+// Lister MES weirdos (paginé), avec les filtres optionnels gameId, generation, isPerfect et retired.
+// Sans filtre retired, les weirdos en maison de retraite sont inclus : c'est l'inventaire du joueur.
 router.get('/', authenticate, async function (req, res) {
   const { skip, limit } = parsePagination(req.query);
   const filters = parseWeirdoFilters(req.query);
@@ -52,7 +53,8 @@ router.put('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async function 
 // Refus 409 avec un code, pour que l'app affiche le bon message :
 // - WEIRDO_PERFECT : un weirdo parfait est le résultat final d'une partie ;
 // - WEIRDO_LOCKED : le weirdo est parent dans une room waiting ou playing ;
-// - MIN_WEIRDOS : une partie en cours garde au moins 4 weirdos (pas de limite si finished).
+// - MIN_WEIRDOS : une partie en cours garde au moins 4 weirdos non retraités (pas de limite si finished).
+//   Un weirdo retraité ne peut plus s'accoupler : il ne compte pas, et on peut toujours le supprimer.
 // Limite connue : deux suppressions simultanées peuvent passer sous 4 (il faudrait une transaction).
 router.delete('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async function (req, res) {
   const weirdo = req.weirdo;
@@ -67,9 +69,10 @@ router.delete('/:id', authenticate, loadWeirdo, requireWeirdoOwner, async functi
   }
 
   const game = await Game.findById(weirdo.gameId).exec();
-  if (game?.status === 'in_game') {
-    const weirdosInGame = await Weirdo.countDocuments({ gameId: weirdo.gameId }).exec();
-    if (weirdosInGame <= 4) {
+  if (game?.status === 'in_game' && !weirdo.retired) {
+    // retired: { $ne: true } compte aussi les anciens weirdos qui n'ont pas le champ
+    const activeWeirdos = await Weirdo.countDocuments({ gameId: weirdo.gameId, retired: { $ne: true } }).exec();
+    if (activeWeirdos <= 4) {
       throw createError(409, 'A game in progress must keep at least 4 weirdos', {
         code: 'MIN_WEIRDOS'
       });
@@ -108,6 +111,17 @@ function parseWeirdoFilters(query) {
       filters.isPerfect = query.isPerfect === 'true';
     } else {
       errors.isPerfect = 'isPerfect must be true or false';
+    }
+  }
+
+  if (query.retired !== undefined) {
+    if (query.retired === 'true') {
+      filters.retired = true;
+    } else if (query.retired === 'false') {
+      // $ne: true plutôt que false : inclut les anciens weirdos qui n'ont pas le champ
+      filters.retired = { $ne: true };
+    } else {
+      errors.retired = 'retired must be true or false';
     }
   }
 

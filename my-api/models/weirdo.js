@@ -52,6 +52,11 @@ const weirdoSchema = new Schema(
       },
     },
     isPerfect: { type: Boolean, default: false },
+    // Maison de retraite : nombre d'accouplements réussis en tant que weirdo du demandeur
+    // (créateur de la room). À 2, le weirdo part en retraite (services/retirement.js).
+    // Les anciens documents n'ont pas ces champs : filtrer avec { retired: { $ne: true } }.
+    matingCount: { type: Number, default: 0, min: 0 },
+    retired: { type: Boolean, default: false },
   },
   { timestamps: { createdAt: true, updatedAt: false } },
 );

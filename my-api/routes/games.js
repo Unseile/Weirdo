@@ -63,7 +63,7 @@ router.get('/:id', authenticate, loadGame, requireGameOwner, async function (req
 // - le propriétaire a une partie in_game ;
 // - le weirdo n'est pas verrouillé (pas parent dans une room waiting/playing) ;
 // - le propriétaire n'est pas dans une room waiting/playing (créateur ou invité).
-// TODO : exclure aussi les weirdos retired quand le champ existera sur Weirdo.
+// - le weirdo n'est pas en maison de retraite.
 // 403/404 comme GET /games/:id ; 409 si MA partie est terminée.
 router.get('/:id/candidates', authenticate, loadGame, requireGameOwner, async function (req, res) {
   if (req.game.status !== 'in_game') {
@@ -87,7 +87,8 @@ router.get('/:id/candidates', authenticate, loadGame, requireGameOwner, async fu
 
   // Weirdos de ces parties, tirés au hasard. Le $match passe avant le $sample : pas de doublon possible.
   const candidates = await Weirdo.aggregate([
-    { $match: { gameId: { $in: gameIds }, _id: { $nin: lockedWeirdoIds } } },
+    // retired: { $ne: true } garde aussi les anciens weirdos qui n'ont pas le champ
+    { $match: { gameId: { $in: gameIds }, _id: { $nin: lockedWeirdoIds }, retired: { $ne: true } } },
     { $sample: { size: MAX_CANDIDATES } }
   ]);
 
